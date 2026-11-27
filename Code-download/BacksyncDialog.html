@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<style>
+  body{font-family:Arial,sans-serif;margin:16px;color:#1f2937}
+  label{display:block;font-weight:bold;margin:10px 0 4px}
+  select,input{width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;box-sizing:border-box}
+  button{margin-top:14px;width:100%;padding:10px;background:#17365d;color:#fff;border:0;border-radius:6px;font-weight:bold;cursor:pointer}
+  #out{margin-top:12px;padding:8px;background:#f1f5f9;border-radius:6px;min-height:20px;font-size:13px;white-space:pre-wrap}
+  .muted{color:#6b7280;font-size:12px;margin-top:4px}
+</style>
+</head>
+<body>
+  <label for="plan">Trainingsplan</label>
+  <select id="plan"><option>lädt …</option></select>
+  <label for="weeks">Woche / Bereich</label>
+  <input id="weeks" placeholder="z. B. 3 oder 3-10 (leer = ausstehende Wochen)">
+  <p class="muted">Liest nur Planfelder aus der Trainerdatei. Für Trainingssätze bitte den Menüpunkt „Trainer-Istwerte jetzt einlesen“ verwenden.</p>
+  <button id="run">Einlesen</button>
+  <div id="out"></div>
+<script>
+  google.script.run.withSuccessHandler(function(list){
+    var sel=document.getElementById('plan');
+    sel.replaceChildren();
+    (list&&list.length?list:[{planId:'MAIN',code:'MAIN',label:'Hauptplan'}]).forEach(function(x){
+      var o=document.createElement('option');
+      o.value=x.code||x.planId;
+      o.textContent=(x.label||x.planId)+(x.code?' ('+x.code+')':'');
+      sel.appendChild(o);
+    });
+  }).withFailureHandler(function(e){
+    document.getElementById('out').textContent='Fehler beim Laden der Pläne: '+e.message;
+  }).GET_PLANS_V728();
+
+  document.getElementById('run').onclick=function(){
+    var p=document.getElementById('plan').value;
+    var w=document.getElementById('weeks').value;
+    var out=document.getElementById('out');
+    out.textContent='läuft …';
+    google.script.run
+      .withSuccessHandler(function(m){out.textContent=m;})
+      .withFailureHandler(function(e){out.textContent='Fehler: '+(e&&e.message||e);})
+      .TRAINER_BACKSYNC_DIALOG_RUN(p,w);
+  };
+</script>
+</body>
+</html>

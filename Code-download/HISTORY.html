@@ -1,0 +1,92 @@
+<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base target="_top"><style>
+:root{font-family:system-ui,Arial,sans-serif;color:#192b40;background:#f3f6f9}*{box-sizing:border-box}body{margin:0}.wrap{max-width:1140px;margin:auto;padding:16px}h1{margin:0 0 6px}button,select,input{font:inherit;border:1px solid #c3cdd8;border-radius:8px;padding:10px;background:white}button{cursor:pointer}.tabs{display:flex;gap:8px;margin:16px 0}.tabs button[aria-selected=true]{background:#17365d;color:white}.panel,.chart{background:white;border:1px solid #e1e6ec;border-radius:12px;padding:15px;margin:12px 0}.filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.filters label{font-size:13px;font-weight:600;display:flex;flex-direction:column;gap:5px}.filters select,.filters input{width:100%;min-width:0}table{border-collapse:collapse;width:100%}th,td{padding:9px 10px;border-bottom:1px solid #eef0f4;text-align:left;white-space:nowrap;font-size:13px}th{background:#eaf0f6;color:#17365d;cursor:pointer;position:sticky;top:0}th[aria-sort=ascending]::after{content:' ▲'}th[aria-sort=descending]::after{content:' ▼'}.scroll{overflow:auto;max-height:68vh}.muted{color:#657489;font-size:13px}.tag{font-weight:700}.up{color:#187449}.down{color:#aa3a35}.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.stat{background:#edf3f8;padding:13px;border-radius:8px}.stat strong{display:block;font-size:20px}.chart svg{display:block;width:100%;height:260px}.chart h3{margin:0 0 8px}.hidden{display:none!important}#error{color:#a21e1e}.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}@media(max-width:650px){.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.wrap{padding:9px}.stats{grid-template-columns:1fr 1fr}.scroll{max-height:58vh}}
+</style></head><body><div class="wrap"><h1>Trainingshistorie & Fortschritt</h1><p class="muted">Lesende Ansicht. Grundlage sind ausschließlich aktive protokollierte Sätze.</p><div class="tabs" role="tablist"><button id="tab-history" role="tab" aria-selected="true">Historie</button><button id="tab-charts" role="tab" aria-selected="false">Visualisierung</button></div><div class="panel"><label for="global-period" style="font-weight:700">Zeitraum für alle Diagramme</label><select id="global-period" style="width:100%;max-width:340px"><option value="week">Letzte Woche (7 Tage)</option><option value="month">Letzter Monat (30 Tage)</option><option value="quarter">Letzte 3 Monate (90 Tage)</option><option value="all" selected>Komplett</option></select></div><p id="error" role="alert"></p><div class="panel"><div class="filters"><label>Woche<select id="f-week"></select></label><label>Trainingsplan<select id="f-unit"></select></label><label>Übung<select id="f-exercise"></select></label><label>Suche<input id="f-search" type="search" placeholder="Übungsname"></label></div><div class="actions"><button id="reset">Filter zurücksetzen</button><button id="reload">Daten aktualisieren</button><span class="muted" id="count"></span></div></div><div id="panel-history" role="tabpanel"><div class="panel scroll"><table><thead><tr id="columns"></tr></thead><tbody id="rows"></tbody></table></div></div><div id="panel-charts" role="tabpanel" class="hidden"><div class="stats" id="stats"></div><div id="charts"></div><h2>Ernährung, Körpergewicht & Tagestracking</h2><p class="muted">Je Diagramm ausschließlich Messzeiträume mit tatsächlichen Werten; Sollwerte ohne IST-Wert verlängern die X-Achse nicht.</p><div id="health-charts"></div><p class="muted">Trend: Änderung des Trainingsvolumens je Übung gegenüber der vorherigen erfassten Woche. Körpergewicht ohne numerische Zusatzlast wird nicht mitgerechnet. Mehr Sätze können das Volumen erhöhen, ohne dass die Leistung pro Satz steigt.</p></div></div><script>
+'use strict';
+const $=id=>document.getElementById(id);let all=[],filtered=[],sortKey='week',sortDirection=-1,healthCharts=[];
+
+const PERIOD_DAYS_V67={week:7,month:30,quarter:90,all:Infinity};
+let timePeriodV67='all';
+function dateV67(input){
+ if(!input)return null;const s=String(input).trim();let m;
+ if((m=s.match(/^(\d{4})-(\d{2})-(\d{2})/)))return Date.UTC(+m[1],+m[2]-1,+m[3]);
+ if((m=s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/)))return Date.UTC(+m[3],+m[2]-1,+m[1]);
+ return null;
+}
+function periodOptionsV67(){return '<option value="week">Letzte Woche (7 Tage)</option><option value="month">Letzter Monat (30 Tage)</option><option value="quarter">Letzte 3 Monate (90 Tage)</option><option value="all" selected>Komplett</option>'}
+function periodFilterV67(history,wellness,period){
+ const limit=PERIOD_DAYS_V67[period]||Infinity;
+ const dayDates=(wellness||[]).filter(s=>s.period==='day').flatMap(s=>s.points||[]).map(p=>dateV67(p.label)).filter(x=>x!==null);
+ const historyDates=(history||[]).map(x=>dateV67(x.date)).filter(x=>x!==null);
+ const latest=Math.max(0,...historyDates,...dayDates);
+ if(!isFinite(limit)||!latest)return {history:history.slice(),wellness:wellness.slice(),latest};
+ const cutoff=latest-(limit-1)*86400000;
+ const includedWeeks=new Set((history||[]).filter(r=>{const d=dateV67(r.date);return d!==null&&d>=cutoff&&d<=latest}).map(r=>Number(r.week)));
+ const weeklyLabels=(wellness||[]).filter(s=>s.period==='week').flatMap(s=>s.points||[]).filter(p=>p.actual!==null).map(p=>Number(String(p.label).replace(/^W/,''))).filter(Number.isFinite);
+ const lastWeek=Math.max(0,...weeklyLabels);const approxWeeks=Math.ceil(limit/7);for(let w=Math.max(1,lastWeek-approxWeeks+1);w<=lastWeek;w++)includedWeeks.add(w);
+ // Daily check-in week indexes align to the reporting week; anchor to week labels by last recorded training week/date.
+ const oldestWeek=(history||[]).filter(r=>{const d=dateV67(r.date);return d!==null&&d>=cutoff}).reduce((m,r)=>Math.min(m,Number(r.week)),Infinity);
+ const newestWeek=(history||[]).filter(r=>{const d=dateV67(r.date);return d!==null&&d<=latest}).reduce((m,r)=>Math.max(m,Number(r.week)),0);
+ return {history:history.filter(r=>{const d=dateV67(r.date);return d!==null&&d>=cutoff&&d<=latest}),wellness:wellness.map(s=>({...s,points:(s.points||[]).filter(p=>{if(s.period==='day'){const d=dateV67(p.label);return d!==null&&d>=cutoff&&d<=latest}const m=String(p.label).match(/^W(\d+)$/);if(!m)return false;const w=Number(m[1]);return includedWeeks.has(w)||(isFinite(oldestWeek)&&w>=oldestWeek&&w<=newestWeek)})})),latest};
+}
+
+function visibleDataV67(){return periodFilterV67(all,healthCharts,timePeriodV67)}
+const columns=[['week','Woche'],['unit','Plan'],['date','Datum'],['exercise','Übung'],['set','Satz #'],['weight','Gewicht (kg)'],['reps','Wiederholungen'],['rir','RIR'],['volume','Volumen'],['trend','Trend']];
+const number=v=>new Intl.NumberFormat('de-DE',{maximumFractionDigits:2}).format(v);
+const comparator=(a,b)=>{const av=a[sortKey],bv=b[sortKey];if(av==null&&bv==null)return 0;if(av==null)return 1;if(bv==null)return -1;const c=typeof av==='number'&&typeof bv==='number'?av-bv:String(av).localeCompare(String(bv),'de',{numeric:true});return c*sortDirection};
+function option(select,value,label){const el=document.createElement('option');el.value=value;el.textContent=label;select.append(el)}
+let historyRequestV722=0;function load(){const request=++historyRequestV722;$('error').textContent='';google.script.run.withSuccessHandler(items=>{if(request!==historyRequestV722)return;all=items||[];populate();applyFilters()}).withFailureHandler(e=>{if(request===historyRequestV722)$('error').textContent=e.message||String(e)}).getTrainingHistoryV52({})}
+function loadHealthCharts(){google.script.run.withSuccessHandler(items=>{healthCharts=items||[];renderHealthCharts()}).withFailureHandler(e=>{$('error').textContent='Trackingdiagramme: '+(e.message||String(e))}).getWellnessChartsV61()}
+function renderHealthCharts(){const box=$('health-charts');box.replaceChildren();visibleDataV67().wellness.forEach(spec=>{
+ const section=document.createElement('section');section.className='chart';const h=document.createElement('h3');h.textContent=spec.title;section.append(h);
+ const p=document.createElement('p');p.className='muted';p.textContent=spec.unit+' · '+(spec.period==='day'?'Tageswerte':'Wochendaten')+' · '+spec.points.length+' Messpunkte';section.append(p);
+ const valid=spec.points.filter(r=>r.actual!==null&&Number.isFinite(r.actual));
+ if(!valid.length){const empty=document.createElement('p');empty.textContent='Keine Messwerte vorhanden.';section.append(empty);box.append(section);return}
+ const vals=valid.map(r=>({x:r.label,y:r.actual,yTarget:r.target}));section.append(lineChart('',vals,{digits:spec.digits,unit:spec.unit,zoom:true}));
+ box.append(section)
+})}
+function populate(){const f=$('f-week'),u=$('f-unit'),e=$('f-exercise');const keep=[f.value,u.value,e.value];[f,u,e].forEach(x=>x.replaceChildren());option(f,'','Alle Wochen');option(u,'','Alle Pläne');option(e,'','Alle Übungen');[...new Set(all.map(x=>x.week))].sort((a,b)=>b-a).forEach(x=>option(f,String(x),'Woche '+x));[...new Set(all.map(x=>x.unit))].sort().forEach(x=>option(u,x,'Plan '+x));fillExercises(keep[2]);f.value=keep[0];u.value=keep[1];fillExercises(keep[2])}
+function fillExercises(previous){const el=$('f-exercise');el.replaceChildren();option(el,'','Alle Übungen');const u=$('f-unit').value;const matches=all.filter(x=>!u||x.unit===u);const unique=new Map(matches.map(x=>[x.exerciseId,x.exercise]));[...unique].sort((a,b)=>a[1].localeCompare(b[1],'de')).forEach(([id,name])=>option(el,id,name));el.value=previous||''}
+function applyFilters(){const w=$('f-week').value,u=$('f-unit').value,e=$('f-exercise').value,q=$('f-search').value.trim().toLocaleLowerCase('de');filtered=visibleDataV67().history.filter(x=>(!w||String(x.week)===w)&&(!u||x.unit===u)&&(!e||x.exerciseId===e)&&(!q||x.exercise.toLocaleLowerCase('de').includes(q)));filtered.sort(comparator);$('count').textContent=filtered.length+' Sätze';renderTable();renderCharts()}
+function renderTable(){const head=$('columns');head.replaceChildren();columns.forEach(([key,title])=>{const th=document.createElement('th');th.textContent=title;th.setAttribute('scope','col');th.setAttribute('aria-sort',sortKey===key?(sortDirection===1?'ascending':'descending'):'none');th.onclick=()=>{sortDirection=sortKey===key?-sortDirection:1;sortKey=key;applyFilters()};head.append(th)});const body=$('rows');body.replaceChildren();const frag=document.createDocumentFragment();filtered.forEach(x=>{const tr=document.createElement('tr');columns.forEach(([key])=>{const td=document.createElement('td');const value=x[key];td.textContent=value==null?'–':(key==='trend'?value+(x.trendPct==null?'':' '+number(x.trendPct)+'%'):typeof value==='number'?number(value):value);if(key==='trend')td.className='tag '+(value==='↑'?'up':value==='↓'?'down':'');tr.append(td)});frag.append(tr)});body.append(frag)}
+function renderCharts(){const stats=$('stats');stats.replaceChildren();const sets=filtered.length,vol=filtered.reduce((a,x)=>a+(typeof x.volume==='number'?x.volume:0),0),ex=new Set(filtered.map(x=>x.unit+'|'+x.exerciseId)).size;[['Erfasste Sätze',sets],['Trainingsvolumen',number(vol)+' kg'],['Übungen',ex]].forEach(([label,value])=>{const item=document.createElement('div');item.className='stat';const t=document.createElement('span');t.textContent=label;const b=document.createElement('strong');b.textContent=value;item.append(t,b);stats.append(item)});const grouped=new Map();filtered.forEach(x=>{const key=String(x.week);const v=grouped.get(key)||{week:x.week,volume:0,sets:0,reps:0,weight:0,weights:0};v.volume+=typeof x.volume==='number'?x.volume:0;v.sets++;v.reps+=typeof x.reps==='number'?x.reps:0;if(typeof x.weight==='number'){v.weight+=x.weight;v.weights++}grouped.set(key,v)});const vals=[...grouped.values()].sort((a,b)=>a.week-b.week);const box=$('charts');box.replaceChildren();[['Trainingsvolumen nach Woche (kg)','volume'],['Anzahl Sätze je Woche','sets'],['Durchschnittliches Satzgewicht (kg)','weightAvg'],['Durchschnittliche Wiederholungen je Satz','repsAvg']].forEach(([title,key])=>{const data=vals.map(v=>({x:'W'+v.week,y:key==='weightAvg'?(v.weights?v.weight/v.weights:0):key==='repsAvg'?(v.sets?v.reps/v.sets:0):v[key]}));box.append(lineChart(title,data))})}
+function lineChart(title,points,options){
+ options=options||{};
+ const outer=document.createElement('section');outer.className='chart';
+ const heading=document.createElement('h3');heading.textContent=title;outer.append(heading);
+ const data=points.filter(p=>typeof p.y==='number'&&Number.isFinite(p.y));
+ if(!data.length){const p=document.createElement('p');p.textContent='Keine Messwerte vorhanden.';outer.append(p);return outer}
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 760 335');svg.setAttribute('role','img');svg.setAttribute('aria-label',title);
+ const left=95,right=725,top=30,bottom=260,width=right-left,height=bottom-top;
+ const targets=data.filter(x=>typeof x.yTarget==='number'&&Number.isFinite(x.yTarget));
+ const values=data.map(x=>x.y).concat(targets.map(x=>x.yTarget)),lo=Math.min(...values),hi=Math.max(...values),range=hi-lo;
+ let min,max;if(options.zoom){const margin=Math.max(range*.18,Math.abs(hi)*.015,options.digits===2?.08:.5);min=lo-margin;max=hi+margin;if(lo>=0)min=Math.max(0,min)}else{min=0;max=hi+Math.max(range*.12,Math.abs(hi)*.07,1)}
+ if(max<=min)max=min+1;
+ const fmt=v=>new Intl.NumberFormat('de-DE',{minimumFractionDigits:options.digits===2?2:0,maximumFractionDigits:options.digits===2?2:1}).format(v);
+ const unit=options.unit|| (title.includes('(kg)')?'kg':title.includes('Sätze')?'Sätze':title.includes('Wiederholungen')?'Wdh.':'Wert');
+ const make=(tag,attrs,parent=svg)=>{const el=document.createElementNS(ns,tag);Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,String(v)));parent.append(el);return el};
+ for(let tick=0;tick<=5;tick++){
+   const y=bottom-(height*tick/5),v=min+(max-min)*tick/5;
+   make('line',{x1:left,y1:y,x2:right,y2:y,stroke:tick===0?'#9aa7b6':'#dde5ed','stroke-width':tick===0?1.5:1});
+   const lbl=make('text',{x:left-10,y:y+4,'font-size':12,'text-anchor':'end',fill:'#536477'});lbl.textContent=fmt(v);
+ }
+ make('line',{x1:left,y1:top,x2:left,y2:bottom,stroke:'#9aa7b6'});
+ const xAxis=make('text',{x:(left+right)/2,y:325,'font-size':14,'text-anchor':'middle',fill:'#34485c'});xAxis.textContent=options.xLabel|| (String(data[0].x).startsWith('W')?'Trainingswoche':'Datum / Zeitraum');
+ const yAxis=make('text',{x:19,y:(top+bottom)/2,transform:'rotate(-90 19 '+((top+bottom)/2)+')','font-size':14,'text-anchor':'middle',fill:'#34485c'});yAxis.textContent=unit;
+ const pos=data.map((p,i)=>({x:left+(data.length===1?width/2:i*width/(data.length-1)),y:bottom-(p.y-min)/(max-min)*height}));
+ make('path',{d:pos.map((p,i)=>(i?'L':'M')+p.x.toFixed(2)+','+p.y.toFixed(2)).join(' '),stroke:'#236399','stroke-width':2.5,fill:'none'});
+ if(targets.length){
+   let path='',running=false;
+   data.forEach((point,i)=>{if(typeof point.yTarget!=='number'||!Number.isFinite(point.yTarget)){running=false;return}
+     const x=pos[i].x,y=bottom-(point.yTarget-min)/(max-min)*height;
+     path+=(running?'L':'M')+x.toFixed(2)+','+y.toFixed(2)+' ';running=true;
+   });
+   make('path',{d:path.trim(),stroke:'#db7a22','stroke-width':2.5,'stroke-dasharray':'8 5',fill:'none'});
+   const legend=make('text',{x:left,y:18,'font-size':12,fill:'#34485c'});legend.textContent='● IST   – – SOLL';
+ }
+ const step=Math.max(1,Math.ceil(data.length/9));
+ pos.forEach((p,i)=>{make('circle',{cx:p.x,cy:p.y,r:3.5,fill:'#236399'});if(i%step===0||i===data.length-1){const lbl=make('text',{x:p.x,y:bottom+19,'font-size':11,'text-anchor':'middle',fill:'#546578'});lbl.textContent=String(data[i].x).slice(0,12)}});
+ outer.append(svg);return outer;
+}
+$('global-period').onchange=()=>{timePeriodV67=$('global-period').value;applyFilters();renderHealthCharts()};$('f-week').onchange=applyFilters;$('f-unit').onchange=()=>{fillExercises('');applyFilters()};$('f-exercise').onchange=applyFilters;$('f-search').oninput=applyFilters;$('reload').onclick=()=>{load();loadHealthCharts()};$('reset').onclick=()=>{['f-week','f-unit','f-exercise','f-search'].forEach(id=>$(id).value='');fillExercises('');applyFilters()};[['history','charts']].forEach(()=>{});['history','charts'].forEach(name=>{$('tab-'+name).onclick=()=>{['history','charts'].forEach(n=>{$('tab-'+n).setAttribute('aria-selected',String(n===name));$('panel-'+n).classList.toggle('hidden',n!==name)})}});document.addEventListener('DOMContentLoaded',()=>{load();loadHealthCharts();const q=new URLSearchParams(location.search);if(PERIOD_DAYS_V67[q.get('period')]){$('global-period').value=q.get('period');timePeriodV67=q.get('period')}if(q.get('tab')==='charts')$('tab-charts').click()});
+</script></body></html>

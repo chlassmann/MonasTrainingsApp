@@ -1,0 +1,166 @@
+<!DOCTYPE html><html lang="de"><head><base target="_top"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><style>
+*{box-sizing:border-box}body{margin:0;background:#f0f4f8;color:#193451;font:15px system-ui,Arial}main{max-width:950px;margin:auto;padding:16px}.card{background:white;border:1px solid #dce4eb;border-radius:12px;padding:16px;margin:12px 0}h1{font-size:25px;margin:8px 0}h2{font-size:18px}label{display:block;margin:11px 0 4px;font-weight:600}input,select,textarea{width:100%;font:inherit;border:1px solid #aebbc9;border-radius:7px;padding:10px;background:white}button{background:#17365d;color:white;border:0;border-radius:7px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer}button.alt{background:#e6edf5;color:#17365d}button.danger{background:#9d3e30}button:disabled{opacity:.5} .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.muted{color:#627384}.hidden{display:none}.msg{padding:10px;white-space:pre-wrap;border-radius:8px;background:#dcecf7;margin:10px 0}.bad{background:#ffe0da}table{width:100%;border-collapse:collapse}td,th{padding:9px 6px;border-bottom:1px solid #e1e8f0;text-align:left;font-size:14px}.scroll{overflow-x:auto}.chart{padding:12px;border:1px solid #e0e7ee;border-radius:9px;margin:12px 0}.chart svg{width:100%;height:auto;display:block;max-height:360px}.chart h3{margin:4px 0 10px}.tabs{display:flex;gap:5px}.tabs button{flex:1} .tabs .selected{background:#17365d;color:white}.tabs button:not(.selected){background:#e5edf5;color:#17365d} .pill{padding:3px 8px;border-radius:12px;background:#e8eef5;font-size:12px}@media(max-width:520px){main{padding:8px}td,th{font-size:12px}}
+</style></head><body><main><h1>Coach · Trainingsplanung</h1><p class="muted">Wochen, Einheiten und Übungen ohne Apps-Script-Editor verwalten. Änderungen gelten für den Plan, nicht rückwirkend für historische Ist-Sätze.</p><div id="message" class="hidden msg"></div>
+<section id="login" class="card"><h2>Coach-Anmeldung</h2><label>Coach-Passphrase</label><input id="secret" type="password" autocomplete="current-password" placeholder="Mindestens 12 Zeichen"><div class="actions"><button onclick="login()">Anmelden</button></div><p class="muted">Die Passphrase wird vom Tabelleninhaber einmalig im Google-Sheets-Menü festgelegt.</p></section>
+<section id="workspace" class="hidden"><div class="card"><div class="tabs"><button id="tPlans" class="selected" onclick="switchTab('plans')">Trainingsplan</button><button id="tWeek" onclick="switchTab('week')">Wochen / Einheiten</button><button id="tCharts" onclick="switchTab('charts')">Visualisierung</button><button id="tGoals" onclick="switchTab('goals')">Ernährungsziele</button><button id="tVideos" onclick="switchTab('videos')">Video-Review</button></div><div class="grid"><div><label>Trainingsplan</label><select id="plan" onchange="load()"></select></div><div><label>Woche</label><select id="week" onchange="fillUnitForWeek()"></select></div><div><label>Einheit / Session</label><select id="unit" onchange="draw();if(tab==='videos')coachLoadVideoReviewV76()"></select></div></div><p id="count" class="muted"></p></div>
+<div id="plans" class="card"><h2>Übungen</h2><div id="exerciseList" class="scroll"></div><div class="actions"><button onclick="editExercise(null)">+ Übung hinzufügen</button><button class="alt" onclick="load()">Aktualisieren</button></div></div>
+<div id="weekpane" class="card hidden"><h2>Wochen und Einheiten</h2><p class="muted">Einheiten werden durch ihre Übungszeilen dargestellt. Neue Einheiten starten mit einer ersten Übung.</p><div class="actions"><button onclick="copyWeek()">Woche kopieren</button><button onclick="newUnit()">Einheit anlegen</button><button class="alt" onclick="renameUnit()">Einheit umbenennen</button><button class="danger" onclick="disableUnit()">Einheit deaktivieren</button></div></div>
+<section id="goalspane" class="card hidden"><h2>Ernährungsziele</h2><p class="muted">Ziele gelten je Trainingswoche. Die Diagramme zeigen Ist-Werte und die zugehörigen Zielwerte.</p><label for="goalWeek">Trainingswoche</label><select id="goalWeek" onchange="showGoalsV68()"></select><div class="grid"><div><label for="goalCalories">Kalorien (kcal/Tag)</label><input id="goalCalories" inputmode="decimal" type="number" min="1000" max="10000" step="1"></div><div><label for="goalProtein">Protein (g/Tag)</label><input id="goalProtein" inputmode="decimal" type="number" min="0" max="1000" step="0.1"></div><div><label for="goalCarbs">Kohlenhydrate (g/Tag)</label><input id="goalCarbs" inputmode="decimal" type="number" min="0" max="1500" step="0.1"></div><div><label for="goalFat">Fett (g/Tag)</label><input id="goalFat" inputmode="decimal" type="number" min="0" max="500" step="0.1"></div></div><div class="actions"><button onclick="saveGoalsV68()">Ernährungsziele speichern</button><button class="alt" onclick="loadGoalsV68()">Aktualisieren</button></div><p id="goalStatus" class="muted" role="status"></p></section>
+<section id="videospane" class="card hidden"><h2>Video-Review</h2><p class="muted">Videos der oben gewählten Woche und Einheit. Für andere Trainingsdurchgänge einfach die Woche ändern.</p><p class="muted">Der Trainierende legt den Speicherort in der Trainings-App fest. Der Trainer stellt dafür einen freigegebenen Google-Drive-Ordner bereit. Die hier aufgeführten Videos bleiben unabhängig vom Speicherort mit der Übung verknüpft.</p><button class="alt" type="button" onclick="coachLoadVideoReviewV76()">Videos aktualisieren</button><div id="coachVideoReviewList" role="status"></div></section><section id="chartspane" class="card hidden"><label for="coach-period">Zeitraum für alle Diagramme</label><select id="coach-period" onchange="coachSetPeriodV67(this.value)"><option value="week">Letzte Woche (7 Tage)</option><option value="month">Letzter Monat (30 Tage)</option><option value="quarter">Letzte 3 Monate (90 Tage)</option><option value="all" selected>Komplett</option></select><h2>Alle Auswertungen</h2><p class="muted">Trainingsvolumen, Sätze, Gewichte, Wiederholungen sowie Ernährung und Tagestracking.</p><div id="coachChartStatus" class="muted" role="status">Diagrammdaten werden geladen …</div><div id="coachNativeCharts"></div><div id="coachHealthCharts"></div></section><div id="editor" class="card hidden"><h2 id="editorTitle">Übung bearbeiten</h2><div class="grid"><div><label>Übungsname</label><input id="exName"></div><div><label>Muskelgruppe</label><input id="exMuscle"></div><div><label>Sätze</label><input id="exSets" type="number" min="1" max="20" step="1"></div><div><label>Wiederholungen (z. B. 8-12)</label><input id="exReps" type="text"></div><div><label>Gewicht Soll (kg oder Liste)</label><input id="exWeight"></div><div><label>RIR Soll</label><input id="exRir"></div><div><label>Position</label><input id="exPosition" type="number" min="1" step="1"></div><div><label>Aktiv</label><select id="exActive"><option value="true">Ja</option><option value="false">Nein</option></select></div></div><label>Technik</label><textarea id="exTechnique" rows="2"></textarea><label>Coach-Notiz</label><textarea id="exNote" rows="2"></textarea><section id="coachExerciseVideos" style="margin-top:18px"><h3>Technikvideos zu dieser Übung</h3><p class="muted">Aufnahmen aus den Trainingswochen. Zum Abspielen auf das Video klicken (Google-Drive-Berechtigung erforderlich).</p><div id="coachVideoList" role="status"></div></section><div class="actions"><button onclick="saveExercise()">Änderungen speichern</button><button class="alt" onclick="cancelEdit()">Abbrechen</button></div></div>
+<div class="card"><button class="alt" onclick="logout()">Abmelden</button><p class="muted">Nach Änderungen wird die Berichtsaktualisierung vorgemerkt. Die mobile Trainings-App liest beim nächsten Laden die neuen Vorgaben.</p></div></section></main><script>
+'use strict';let token='',rows=[],editing=null,tab='plans',plan='MAIN';const $=id=>document.getElementById(id);const V=id=>$(id).value;const text=x=>String(x==null?'':x);function notice(s,bad){$('message').textContent=s;$('message').className='msg'+(bad?' bad':'')}function api(name,args,cb){google.script.run.withSuccessHandler(cb||(()=>{})).withFailureHandler(e=>notice(e.message||String(e),true))[name](...args)}
+function login(){api('COACH_LOGIN_V64',[V('secret')],r=>{token=r.token;$('secret').value='';$('login').classList.add('hidden');$('workspace').classList.remove('hidden');load()})}function logout(){api('COACH_LOGOUT_V64',[token],()=>{});token='';rows=[];$('coachNativeCharts').replaceChildren();$('coachHealthCharts').replaceChildren();coachLoadedV67=false;goalsLoadedV68=false;$('workspace').classList.add('hidden');$('login').classList.remove('hidden');notice('Abgemeldet.')}
+function load(){api('COACH_GET_PLANS_V64',[token],plist=>{const p=$('plan');p.replaceChildren();(plist&&plist.length?plist:[{planId:'MAIN',label:'Hauptplan'}]).forEach(x=>{const o=new Option(x.label+(x.code&&x.code!==x.planId?' ('+x.code+')':''),x.planId);p.appendChild(o)});if(!plist||!plist.some(x=>x.planId===plan))plan='MAIN';p.value=plan;loadPlan()});}
+function loadPlan(){api('COACH_GET_PLAN_V64',[token,plan],data=>{rows=data.rows||[];fillFilters();draw();notice(rows.length?'Plan geladen: '+rows.length+' Zeilen.':'Keine Planzeilen gefunden. Bitte Tabellenblatt Trainingsplan_Coach und Betriebsdiagnose prüfen.',!rows.length)})}function fillFilters(){const oldWeek=V('week'),oldUnit=V('unit');let weeks=[...new Set(rows.map(r=>Number(r.Woche)))].sort((a,b)=>a-b);if(!weeks.length)weeks=[1];$('week').replaceChildren();weeks.forEach(w=>{let o=new Option('Woche '+w,String(w));$('week').add(o)});$('week').value=weeks.includes(Number(oldWeek))?oldWeek:String(weeks[weeks.length-1]);$('unit').replaceChildren();[...new Set(rows.filter(r=>Number(r.Woche)===Number(V('week'))).map(r=>String(r.Einheit)))].forEach(u=>$('unit').add(new Option(u,u)));if(!rows.some(r=>Number(r.Woche)===Number(V('week'))&&String(r.Einheit)===oldUnit))$('unit').value=$('unit').options.length?$('unit').options[0].value:'';else $('unit').value=oldUnit}function fillUnitForWeek(){const prev=V('unit');$('unit').replaceChildren();[...new Set(rows.filter(r=>Number(r.Woche)===Number(V('week'))).map(r=>String(r.Einheit)))].forEach(u=>$('unit').add(new Option(u,u)));if([...$('unit').options].some(o=>o.value===prev))$('unit').value=prev;draw();if(tab==='videos')coachLoadVideoReviewV76()}function selectedRows(){return rows.filter(r=>Number(r.Woche)===Number(V('week'))&&r.Einheit===V('unit')).sort((a,b)=>Number(a.Position)-Number(b.Position))}function draw(){let data=selectedRows();$('count').textContent=data.length+' Übungen · '+data.filter(r=>r.Aktiv===true||String(r.Aktiv).toLowerCase()==='true').length+' aktiv';const box=$('exerciseList');box.replaceChildren();let table=document.createElement('table'),head=document.createElement('tr');['#','Übung','Sätze','Wdh.','Aktiv','Bearbeiten'].forEach(s=>{let th=document.createElement('th');th.textContent=s;head.appendChild(th)});table.appendChild(head);data.forEach(r=>{let tr=document.createElement('tr');[r.Position,r.Uebung,r.Saetze_SOLL,r.Wdh_SOLL,(r.Aktiv===true||String(r.Aktiv).toLowerCase()==='true')?'Ja':'Nein'].forEach(x=>{let td=document.createElement('td');td.textContent=text(x);tr.appendChild(td)});let td=document.createElement('td'),btn=document.createElement('button');btn.className='alt';btn.textContent='Öffnen';btn.onclick=()=>editExercise(r);td.appendChild(btn);tr.appendChild(td);table.appendChild(tr)});box.appendChild(table)}function switchTab(t){tab=t;$('plans').classList.toggle('hidden',t!=='plans');$('weekpane').classList.toggle('hidden',t!=='week');$('chartspane').classList.toggle('hidden',t!=='charts');$('goalspane').classList.toggle('hidden',t!=='goals');$('videospane').classList.toggle('hidden',t!=='videos');if(t==='videos'){coachLoadVideoReviewV76();}if(t==='goals')loadGoalsV68();if(t==='charts')coachLoadChartsV67();$('tPlans').classList.toggle('selected',t==='plans');$('tWeek').classList.toggle('selected',t==='week');$('tCharts').classList.toggle('selected',t==='charts');$('tGoals').classList.toggle('selected',t==='goals');$('tVideos').classList.toggle('selected',t==='videos');cancelEdit()}
+let editingRevisionV722=null;function editExercise(r){editingRevisionV722=r?r.__revision:null;editing=r?r.Plan_ID:null;$('editorTitle').textContent=r?'Übung bearbeiten':'Neue Übung';let fields={exName:'Uebung',exMuscle:'Muskelgruppe',exSets:'Saetze_SOLL',exReps:'Wdh_SOLL',exWeight:'Gewicht_SOLL_kg',exRir:'RIR_SOLL',exPosition:'Position',exTechnique:'Technik',exNote:'Plan_Notiz'};Object.keys(fields).forEach(k=>$(k).value=r?text(r[fields[k]]):'');if(!r){$('exSets').value='3';$('exPosition').value=String(Math.max(0,...selectedRows().map(x=>Number(x.Position)||0))+1)}$('exActive').value=r&&(r.Aktiv===false||String(r.Aktiv).toLowerCase()==='false')?'false':'true';$('editor').classList.remove('hidden');$('coachExerciseVideos').classList.toggle('hidden',!r);if(r)coachShowVideosV76(r.Plan_ID);$('editor').scrollIntoView({behavior:'smooth'})}function cancelEdit(){$('editor').classList.add('hidden');editing=null}
+function saveExercise(){const d={Uebung:V('exName').trim(),Muskelgruppe:V('exMuscle').trim(),Saetze_SOLL:Number(V('exSets')),Wdh_SOLL:V('exReps').trim(),Gewicht_SOLL_kg:V('exWeight').trim(),RIR_SOLL:V('exRir').trim(),Position:Number(V('exPosition')),Technik:V('exTechnique').trim(),Plan_Notiz:V('exNote').trim(),Aktiv:V('exActive')==='true'};if(!d.Uebung||!d.Wdh_SOLL||!Number.isInteger(d.Saetze_SOLL)||d.Saetze_SOLL<1||!Number.isInteger(d.Position)||d.Position<1){notice('Bitte gültige Übung, Sätze, Wiederholungen und Position eintragen.',true);return}api('COACH_SAVE_EXERCISE_V64',[token,{planId:editing,revision:editingRevisionV722,week:Number(V('week')),unit:V('unit'),trainingsplan:plan,data:d}],()=>{cancelEdit();load()})}
+function copyWeek(){let from=Number(V('week')),to=Number(prompt('Zielwoche (neue, leere Woche):',String(from+1)));if(!Number.isInteger(to)||to<1)return;api('COACH_COPY_WEEK_V64',[token,from,to,plan],()=>load())}function newUnit(){const week=Number(prompt('Woche:',V('week'))),unit=text(prompt('Name der neuen Einheit (frei wählbar):','')).trim();if(!Number.isInteger(week)||week<1||!unit||unit.length>80)return;const name=prompt('Name der Einheit:','');if(name===null)return;const exercise=prompt('Erste Übung:','');if(!exercise)return;api('COACH_NEW_UNIT_V64',[token,{week,unit,name,exercise,trainingsplan:plan}],()=>load())}function renameUnit(){const name=prompt('Neuer Einheitsname:');if(name===null)return;api('COACH_RENAME_UNIT_V64',[token,Number(V('week')),V('unit'),name,plan],()=>load())}function disableUnit(){if(!confirm('Alle Übungen dieser Einheit deaktivieren? Bestehende Trainingssätze bleiben erhalten.'))return;api('COACH_DISABLE_UNIT_V64',[token,Number(V('week')),V('unit'),plan],()=>load())}
+
+// Direct chart loading: avoids nested Google Apps Script iframe, which has no reliable google.script.run bridge.
+
+const PERIOD_DAYS_V67={week:7,month:30,quarter:90,all:Infinity};
+let timePeriodV67='all';
+function dateV67(input){
+ if(!input)return null;const s=String(input).trim();let m;
+ if((m=s.match(/^(\d{4})-(\d{2})-(\d{2})/)))return Date.UTC(+m[1],+m[2]-1,+m[3]);
+ if((m=s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/)))return Date.UTC(+m[3],+m[2]-1,+m[1]);
+ return null;
+}
+function periodOptionsV67(){return '<option value="week">Letzte Woche (7 Tage)</option><option value="month">Letzter Monat (30 Tage)</option><option value="quarter">Letzte 3 Monate (90 Tage)</option><option value="all" selected>Komplett</option>'}
+function periodFilterV67(history,wellness,period){
+ const limit=PERIOD_DAYS_V67[period]||Infinity;
+ const dayDates=(wellness||[]).filter(s=>s.period==='day').flatMap(s=>s.points||[]).map(p=>dateV67(p.label)).filter(x=>x!==null);
+ const historyDates=(history||[]).map(x=>dateV67(x.date)).filter(x=>x!==null);
+ const latest=Math.max(0,...historyDates,...dayDates);
+ if(!isFinite(limit)||!latest)return {history:history.slice(),wellness:wellness.slice(),latest};
+ const cutoff=latest-(limit-1)*86400000;
+ const includedWeeks=new Set((history||[]).filter(r=>{const d=dateV67(r.date);return d!==null&&d>=cutoff&&d<=latest}).map(r=>Number(r.week)));
+ const weeklyLabels=(wellness||[]).filter(s=>s.period==='week').flatMap(s=>s.points||[]).filter(p=>p.actual!==null).map(p=>Number(String(p.label).replace(/^W/,''))).filter(Number.isFinite);
+ const lastWeek=Math.max(0,...weeklyLabels);const approxWeeks=Math.ceil(limit/7);for(let w=Math.max(1,lastWeek-approxWeeks+1);w<=lastWeek;w++)includedWeeks.add(w);
+ // Daily check-in week indexes align to the reporting week; anchor to week labels by last recorded training week/date.
+ const oldestWeek=(history||[]).filter(r=>{const d=dateV67(r.date);return d!==null&&d>=cutoff}).reduce((m,r)=>Math.min(m,Number(r.week)),Infinity);
+ const newestWeek=(history||[]).filter(r=>{const d=dateV67(r.date);return d!==null&&d<=latest}).reduce((m,r)=>Math.max(m,Number(r.week)),0);
+ return {history:history.filter(r=>{const d=dateV67(r.date);return d!==null&&d>=cutoff&&d<=latest}),wellness:wellness.map(s=>({...s,points:(s.points||[]).filter(p=>{if(s.period==='day'){const d=dateV67(p.label);return d!==null&&d>=cutoff&&d<=latest}const m=String(p.label).match(/^W(\d+)$/);if(!m)return false;const w=Number(m[1]);return includedWeeks.has(w)||(isFinite(oldestWeek)&&w>=oldestWeek&&w<=newestWeek)})})),latest};
+}
+
+let coachHistoryV67=[],coachWellnessV67=[],coachLoadedV67=false,coachLoadingV67=false;
+function coachSetPeriodV67(v){timePeriodV67=v;coachDrawChartsV67()}
+function coachLoadChartsV67(){
+ if(coachLoadedV67){coachDrawChartsV67();return}
+ if(coachLoadingV67)return;
+ coachLoadingV67=true;$('coachChartStatus').textContent='Diagramme werden geladen …';
+ google.script.run.withSuccessHandler(h=>{
+   coachHistoryV67=h||[];
+   google.script.run.withSuccessHandler(w=>{
+     coachWellnessV67=w||[];coachLoadedV67=true;coachLoadingV67=false;coachDrawChartsV67();
+   }).withFailureHandler(e=>{coachLoadingV67=false;$('coachChartStatus').textContent='Tagestracking konnte nicht geladen werden: '+(e.message||e)}).getWellnessChartsV61();
+ }).withFailureHandler(e=>{coachLoadingV67=false;$('coachChartStatus').textContent='Trainingshistorie konnte nicht geladen werden: '+(e.message||e)}).getTrainingHistoryV52({});
+}
+function coachDrawChartsV67(){
+ if(!coachLoadedV67)return;
+ const r=periodFilterV67(coachHistoryV67,coachWellnessV67,timePeriodV67),history=r.history;
+ $('coachChartStatus').textContent=history.length+' Trainingssätze im ausgewählten Zeitraum';
+ const group=new Map();history.forEach(x=>{const k=Number(x.week);let a=group.get(k);if(!a){a={sets:0,volume:0,weight:0,weights:0,reps:0};group.set(k,a)}a.sets++;a.volume+=Number(x.volume)||0;if(Number.isFinite(Number(x.weight))&&x.weight!==null){a.weight+=Number(x.weight);a.weights++}a.reps+=Number(x.reps)||0});
+ const wk=[...group].sort((a,b)=>a[0]-b[0]),container=$('coachNativeCharts');container.replaceChildren();
+ [['Trainingsvolumen nach Woche (kg)',a=>a.volume,'kg'],['Anzahl Sätze je Woche',a=>a.sets,'Sätze'],['Durchschnittliches Satzgewicht (kg)',a=>a.weights?a.weight/a.weights:null,'kg'],['Durchschnittliche Wiederholungen je Satz',a=>a.sets?a.reps/a.sets:null,'Wdh.']].forEach(([title,fn,unit])=>container.append(lineChart(title,wk.map(([w,a])=>({x:'W'+w,y:fn(a)})),{unit:unit})));
+ const hc=$('coachHealthCharts');hc.replaceChildren();const heading=document.createElement('h2');heading.textContent='Ernährung, Körpergewicht und Tagestracking';hc.append(heading);
+ r.wellness.forEach(s=>{hc.append(lineChart(s.title,(s.points||[]).filter(p=>p.actual!==null&&Number.isFinite(p.actual)).map(p=>({x:p.label,y:p.actual,yTarget:p.target})),{digits:s.digits,unit:s.unit,zoom:true,xLabel:s.period==='week'?'Trainingswoche':'Datum'}))});
+}
+function lineChart(title,points,options){
+ options=options||{};
+ const outer=document.createElement('section');outer.className='chart';
+ const heading=document.createElement('h3');heading.textContent=title;outer.append(heading);
+ const data=points.filter(p=>typeof p.y==='number'&&Number.isFinite(p.y));
+ if(!data.length){const p=document.createElement('p');p.textContent='Keine Messwerte vorhanden.';outer.append(p);return outer}
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.setAttribute('viewBox','0 0 760 335');svg.setAttribute('role','img');svg.setAttribute('aria-label',title);
+ const left=95,right=725,top=30,bottom=260,width=right-left,height=bottom-top;
+ const targets=data.filter(x=>typeof x.yTarget==='number'&&Number.isFinite(x.yTarget));
+ const values=data.map(x=>x.y).concat(targets.map(x=>x.yTarget)),lo=Math.min(...values),hi=Math.max(...values),range=hi-lo;
+ let min,max;if(options.zoom){const margin=Math.max(range*.18,Math.abs(hi)*.015,options.digits===2?.08:.5);min=lo-margin;max=hi+margin;if(lo>=0)min=Math.max(0,min)}else{min=0;max=hi+Math.max(range*.12,Math.abs(hi)*.07,1)}
+ if(max<=min)max=min+1;
+ const fmt=v=>new Intl.NumberFormat('de-DE',{minimumFractionDigits:options.digits===2?2:0,maximumFractionDigits:options.digits===2?2:1}).format(v);
+ const unit=options.unit|| (title.includes('(kg)')?'kg':title.includes('Sätze')?'Sätze':title.includes('Wiederholungen')?'Wdh.':'Wert');
+ const make=(tag,attrs,parent=svg)=>{const el=document.createElementNS(ns,tag);Object.entries(attrs).forEach(([k,v])=>el.setAttribute(k,String(v)));parent.append(el);return el};
+ for(let tick=0;tick<=5;tick++){
+   const y=bottom-(height*tick/5),v=min+(max-min)*tick/5;
+   make('line',{x1:left,y1:y,x2:right,y2:y,stroke:tick===0?'#9aa7b6':'#dde5ed','stroke-width':tick===0?1.5:1});
+   const lbl=make('text',{x:left-10,y:y+4,'font-size':12,'text-anchor':'end',fill:'#536477'});lbl.textContent=fmt(v);
+ }
+ make('line',{x1:left,y1:top,x2:left,y2:bottom,stroke:'#9aa7b6'});
+ const xAxis=make('text',{x:(left+right)/2,y:325,'font-size':14,'text-anchor':'middle',fill:'#34485c'});xAxis.textContent=options.xLabel|| (String(data[0].x).startsWith('W')?'Trainingswoche':'Datum / Zeitraum');
+ const yAxis=make('text',{x:19,y:(top+bottom)/2,transform:'rotate(-90 19 '+((top+bottom)/2)+')','font-size':14,'text-anchor':'middle',fill:'#34485c'});yAxis.textContent=unit;
+ const pos=data.map((p,i)=>({x:left+(data.length===1?width/2:i*width/(data.length-1)),y:bottom-(p.y-min)/(max-min)*height}));
+ make('path',{d:pos.map((p,i)=>(i?'L':'M')+p.x.toFixed(2)+','+p.y.toFixed(2)).join(' '),stroke:'#236399','stroke-width':2.5,fill:'none'});
+ if(targets.length){
+   let path='',running=false;
+   data.forEach((point,i)=>{if(typeof point.yTarget!=='number'||!Number.isFinite(point.yTarget)){running=false;return}
+     const x=pos[i].x,y=bottom-(point.yTarget-min)/(max-min)*height;
+     path+=(running?'L':'M')+x.toFixed(2)+','+y.toFixed(2)+' ';running=true;
+   });
+   make('path',{d:path.trim(),stroke:'#db7a22','stroke-width':2.5,'stroke-dasharray':'8 5',fill:'none'});
+   const legend=make('text',{x:left,y:18,'font-size':12,fill:'#34485c'});legend.textContent='● IST   – – SOLL';
+ }
+ const step=Math.max(1,Math.ceil(data.length/9));
+ pos.forEach((p,i)=>{make('circle',{cx:p.x,cy:p.y,r:3.5,fill:'#236399'});if(i%step===0||i===data.length-1){const lbl=make('text',{x:p.x,y:bottom+19,'font-size':11,'text-anchor':'middle',fill:'#546578'});lbl.textContent=String(data[i].x).slice(0,12)}});
+ outer.append(svg);return outer;
+}
+
+let goalsLoadedV68=false,nutritionGoalsV68=[];
+function loadGoalsV68(){
+  $('goalStatus').textContent='Ziele werden geladen …';
+  api('COACH_GET_NUTRITION_GOALS_V68',[token],data=>{nutritionGoalsV68=data||[];goalsLoadedV68=true;
+    const sel=$('goalWeek'),old=sel.value||$('week').value;sel.replaceChildren();
+    const weeks=new Set(rows.map(r=>Number(r.Woche)).filter(w=>Number.isInteger(w)&&w>0));
+    nutritionGoalsV68.forEach(g=>weeks.add(g.week));
+    const highest=Math.max(1,...weeks);weeks.add(highest+1);
+    [...weeks].sort((a,b)=>a-b).forEach(w=>sel.add(new Option('Woche '+w,String(w))));
+    sel.value=[...sel.options].some(o=>o.value===old)?old:String(Math.max(1,highest));showGoalsV68();
+  });
+}
+function showGoalsV68(){const g=nutritionGoalsV68.find(x=>String(x.week)===$('goalWeek').value);
+  [['goalCalories','calories'],['goalProtein','protein'],['goalCarbs','carbs'],['goalFat','fat']].forEach(([id,key])=>$(id).value=g&&g[key]!==null?String(g[key]):'');
+  $('goalStatus').textContent=g?'Vorhandene Ziele geladen.':'Für diese Woche sind noch keine Ernährungsziele hinterlegt.';
+}
+function saveGoalsV68(){const payload={week:Number(V('goalWeek')),calories:V('goalCalories'),protein:V('goalProtein'),carbs:V('goalCarbs'),fat:V('goalFat')};
+  if(Object.values(payload).some(v=>v===''||v===null)){notice('Bitte alle vier Zielwerte ausfüllen.',true);return}
+  $('goalStatus').textContent='Speichere …';
+  api('COACH_SAVE_NUTRITION_GOALS_V68',[token,payload],()=>{notice('Ernährungsziele für Woche '+payload.week+' gespeichert.');
+    coachLoadedV67=false;coachLoadingV67=false;loadGoalsV68();$('goalStatus').textContent='Gespeichert. Diagramme werden beim nächsten Öffnen neu geladen.';
+  });
+}
+
+function coachShowVideosV76(planId){
+ const box=$('coachVideoList');box.textContent='Videos werden geladen …';
+ api('COACH_LIST_VIDEOS_V76',[token,planId],videos=>{
+   if(editing!==planId)return;
+   box.replaceChildren();
+   if(!videos||!videos.length){box.textContent='Zu dieser Übungsvariante liegen noch keine Videos vor.';return}
+   videos.forEach(v=>{
+     const block=document.createElement('article');block.style.cssText='margin:12px 0;padding:10px;border:1px solid #dce4eb;border-radius:8px';
+     const label=document.createElement('strong');label.textContent='Woche '+v.week+' · '+v.date+' · '+v.exercise;
+     const preview=document.createElement('iframe');preview.src=v.preview;preview.loading='lazy';preview.title='Technikvideo '+v.date;preview.style.cssText='display:block;width:100%;height:270px;border:0;margin:8px 0';
+     const link=document.createElement('a');link.href=v.url;link.target='_blank';link.rel='noopener';link.textContent='Video in Google Drive öffnen';
+     block.append(label,preview,link);box.append(block);
+   });
+ });
+}
+
+function coachLoadVideoReviewV76(){
+ if(!token)return;
+ const week=Number(V('week')),unit=V('unit'),box=$('coachVideoReviewList');
+ box.textContent='Videos werden geladen …';
+ api('COACH_LIST_SESSION_VIDEOS_V76',[token,week,unit],videos=>{
+   if(week!==Number(V('week'))||unit!==V('unit'))return;
+   box.replaceChildren();
+   if(!videos||!videos.length){box.textContent='Für diese Woche und Einheit wurden noch keine Videos aufgenommen.';return}
+   videos.forEach(v=>{
+     const block=document.createElement('article');block.className='card';
+     const title=document.createElement('strong');title.textContent=v.exercise+' · '+v.date;
+     const preview=document.createElement('iframe');preview.src=v.preview;preview.loading='lazy';preview.title='Aufnahme '+v.exercise;preview.style.cssText='display:block;width:100%;height:270px;border:0;margin:9px 0';
+     const link=document.createElement('a');link.href=v.url;link.target='_blank';link.rel='noopener';link.textContent='In Google Drive öffnen';
+     block.append(title,preview,link);box.append(block);
+   });
+ });
+}
+</script></body></html>

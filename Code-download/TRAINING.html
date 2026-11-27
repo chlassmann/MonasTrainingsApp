@@ -1,0 +1,186 @@
+<!DOCTYPE html><html lang="de"><head><base target="_top"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+:root{font-family:system-ui,Arial,sans-serif;color:#192b40;background:#f3f6f9}*{box-sizing:border-box}body{margin:0}main{max-width:760px;margin:auto;padding:12px}.card{background:white;border:1px solid #dae1e8;border-radius:12px;padding:15px;margin:12px 0;box-shadow:0 2px 4px #1232}h1{font-size:23px;margin:5px 0}.muted,small{color:#5f6b78}label{display:block;font-weight:600;margin:10px 0 4px}select,input,textarea,button{font:inherit}select,input,textarea{width:100%;padding:11px;border:1px solid #aab5c2;border-radius:8px;background:white}button{border:0;border-radius:8px;padding:12px;background:#17365d;color:white;font-weight:650;cursor:pointer}button.secondary{background:#e9eef5;color:#17365d}button.danger{background:#fff1ec;color:#963b25}button:disabled{opacity:.5}.buttons{display:flex;flex-wrap:wrap;gap:8px}.buttons button{flex:1}.row{display:grid;grid-template-columns:48px 1fr 1fr auto;gap:6px;align-items:end;padding:8px 0;border-bottom:1px solid #eef1f5}.row input{min-width:0}.row button{padding:10px} .unitstatus{font-size:12px;color:#4c5d6d}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{padding:10px;background:#edf3f8;border-radius:8px}.stat strong{display:block}.pill{display:inline-block;background:#e8f0fc;color:#17365d;border-radius:20px;padding:4px 9px;font-size:12px}.hidden{display:none!important}.prevhint{font-size:12px;color:#4c5d6d;background:#edf3f8;border:1px solid #dae1e8;border-radius:8px;padding:6px 9px;margin:6px 0}.prevhint strong{color:#17365d}.notice{border-radius:8px;padding:10px;margin:10px 0;background:#e4f2e7}.error{background:#ffdddd}.warning{background:#fff0cf}table{width:100%;border-collapse:collapse}th,td{text-align:left;border-bottom:1px solid #eee;padding:8px 5px;font-size:14px}@media(max-width:430px){main{padding:8px}.stats{grid-template-columns:1fr 1fr}.row{grid-template-columns:34px 1fr 1fr auto}.row button{padding:8px}}
+@media(max-width:380px){.row{grid-template-columns:30px minmax(0,1fr) minmax(0,1fr)}.row button{grid-column:1/-1;width:100%}.buttons{flex-direction:column}.buttons button{width:100%}th,td{font-size:12px;padding:7px 5px}}
+.historyFilters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}.historyFilters label{font-size:12px}.historyFilters select,.historyFilters input{min-width:0}@media(max-width:480px){.historyFilters{grid-template-columns:repeat(2,minmax(0,1fr))}}</style></head><body><main>
+<h1>Training</h1><p class="muted" id="meta">Trainingsstatus wird geladen …</p><div id="message" class="hidden notice"></div>
+<div class="card" id="choice"><label for="plan">Trainingsplan</label><select id="plan"></select><p class="muted">Der Trainer-Plantab wird serverseitig aus Plan + Woche ermittelt und an die Session gebunden.</p><label for="week">Trainingswoche</label><select id="week"></select><label for="unit">Trainingseinheit</label><select id="unit"></select><div id="unitStatus" class="unitstatus"></div><label for="exercise">Übung (Reihenfolge frei)</label><select id="exercise"></select><div class="buttons" style="margin-top:12px"><button type="button" id="startSession">Session mit ausgewähltem Plantab starten</button></div><p class="muted">Der Plantab wird verbindlich an die Session gebunden. Du kannst danach jederzeit zu einer anderen Übung wechseln und gespeicherte Werte ändern.</p><div class="buttons"><button type="button" class="secondary" id="historySessions">Frühere Sessions öffnen</button></div><div id="sessionList" class="hidden"></div><div class="buttons"><button type="button" class="secondary" id="historyButton">Gesamte Trainingshistorie</button></div></div>
+<details class="card" id="videoFolderSettings"><summary style="cursor:pointer;font-weight:700">Video-Speicherort festlegen / ändern</summary><p class="muted">Dein Trainer gibt einen Google-Drive-Ordner frei. <b>Du</b> entscheidest, in welchem freigegebenen Ordner deine neuen Trainingsvideos gespeichert werden.</p><p id="athleteFolderCurrent" class="muted" role="status">Speicherort anzeigen …</p><label for="athleteFolderLink">Link zum freigegebenen Ordner</label><input id="athleteFolderLink" type="url" inputmode="url" placeholder="https://drive.google.com/drive/folders/…"><div class="buttons" style="margin-top:10px"><button type="button" id="athleteFolderSave">Speicherort prüfen und speichern</button><button type="button" class="secondary" id="athleteFolderReload">Aktuellen Ordner anzeigen</button></div><p id="athleteFolderStatus" class="muted" role="status"></p><p class="muted">Die App prüft den Schreibzugriff. Bereits hochgeladene Videos werden nicht verschoben.</p></details>
+<div class="card hidden" id="historyOverview"><h2>Trainingshistorie</h2><div class="buttons"><button class="secondary" id="standaloneHistory" type="button">Historie & Visualisierung separat öffnen</button></div><p class="muted">Alle aktiven protokollierten Sätze. Trend: Veränderung des numerischen Übungsvolumens gegenüber der vorherigen erfassten Woche derselben Einheit und Übung.</p><div class="historyFilters"><label>Woche<select id="histWeek"></select></label><label>Plan<select id="histUnit"></select></label><label>Übung<select id="histExercise"></select></label><label>Suche<input id="histSearch" type="search" placeholder="Name"></label><label>Sortieren<select id="histSort"><option value="week">Woche</option><option value="exercise">Übung</option><option value="weight">Gewicht</option><option value="reps">Wiederholungen</option><option value="volume">Volumen</option></select></label><label>Richtung<select id="histDirection"><option value="desc">Absteigend</option><option value="asc">Aufsteigend</option></select></label></div><p class="muted" id="historyCount"></p><div style="overflow-x:auto;max-height:65vh"><table><thead><tr><th>Woche</th><th>Plan</th><th>Übung</th><th>Satz #</th><th>Gewicht</th><th>Wiederholungen</th><th>Trend</th></tr></thead><tbody id="historyRows"></tbody></table></div><button class="secondary" id="historyClose" type="button">Zurück zum Training</button></div><div class="card hidden" id="details"><h2 id="name"></h2><div class="stats"><div class="stat">Geplant<strong id="targetSets"></strong></div><div class="stat">Wiederholungen<strong id="targetReps"></strong></div><div class="stat">Gewicht<strong id="targetWeight"></strong></div></div><p id="technique" class="muted"></p><div id="history"></div></div>
+<div class="card hidden" id="editor"><h3>Aktuelle Sätze</h3><div id="prevHint" class="prevhint hidden"></div><div id="sets"></div><div class="buttons"><button class="secondary" type="button" id="addSet">+ Satz hinzufügen</button></div><label for="rir">RIR nach letzter Serie (optional)</label><input id="rir" type="number" min="0" max="10"><label for="note">Bemerkung</label><textarea rows="2" id="note"></textarea><div class="buttons" style="margin-top:12px"><button id="save">Übung speichern</button><button class="secondary" id="review">Training abschließen …</button></div></div>
+<div class="card hidden" id="exerciseVideoBox"><h3>Video zur Übung</h3><div class="buttons"><button type="button" class="secondary" id="openVideoFolderSettings">Speicherort wählen / ändern</button></div><p class="muted">Kurzes Technikvideo aufnehmen oder auswählen (max. 40 MB). Die Aufnahme wird sicher in Google Drive gespeichert und dieser Übung zugeordnet.</p><label for="exerciseVideo">Video aufnehmen / auswählen</label><input id="exerciseVideo" type="file" accept="video/mp4,video/quicktime,video/webm,video/3gpp,video/x-m4v,video/*" capture="environment"><div class="buttons" style="margin-top:8px"><button type="button" id="uploadExerciseVideo">Video speichern</button></div><p id="videoStatus" class="muted" role="status"></p><div id="exerciseVideoList"></div></div>
+<div class="card hidden" id="final"><h2>Trainingsabschluss</h2><div id="summary"></div><p class="muted">Ausgelassene Übungen bleiben in der Zusammenfassung erkennbar.</p><label for="effort">Anstrengung (1 = leicht, 5 = maximal)</label><select id="effort"><option value="">Bitte auswählen</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select><label for="energy">Energie (1 = niedrig, 5 = hoch)</label><select id="energy"><option value="">Bitte auswählen</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select><label for="satisfaction">Zufriedenheit (1 = niedrig, 5 = hoch)</label><select id="satisfaction"><option value="">Bitte auswählen</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select><label for="feedback">Trainingsfeedback</label><textarea rows="3" id="feedback"></textarea><div class="buttons" style="margin-top:12px"><button class="secondary" id="back">Weiter trainieren</button><button id="finish">Training verbindlich abschließen</button></div></div>
+<div class="card hidden" id="finished"><h2>Training abgeschlossen</h2><div id="finalReport"></div><div class="buttons"><button class="secondary" id="reopen">Session nachträglich bearbeiten</button></div></div>
+</main><script>
+'use strict';
+const $=id=>document.getElementById(id);let state=null,sessionId=null,current=null,drafts={};let working=false;let openRequestV718=0,stateRequestV718=0;let boundTrainerPlanTabV729='';
+function info(message,isError=false){const el=$('message');el.textContent=message;el.className='notice'+(isError?' error':'');el.classList.toggle('hidden',!message)}
+function busy(v){working=v;['save','finish','review','startSession'].forEach(id=>{const el=$(id);if(el)el.disabled=v})}
+function failure(err){busy(false);info(err&&err.message?err.message:String(err),true)}
+const readRequestsV722=new Map();
+function rpcV722(name,args){const read=/^(get|GET_)/.test(name),key=read?JSON.stringify([name,args]):null;if(key&&readRequestsV722.has(key))return readRequestsV722.get(key);const p=new Promise((resolve,reject)=>{google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args)});if(key){readRequestsV722.set(key,p);p.then(()=>readRequestsV722.delete(key),()=>readRequestsV722.delete(key))}return p}
+function api(name,args,done){return rpcV722(name,args).then(done||(()=>{})).catch(failure)}
+function selectedUnit(){const code=$('unit').value.split('|session|')[0];return state&&state.units.find(u=>u.code===code)}
+function selectedOpenSessionV723(){const u=selectedUnit(),id=$('unit').value.split('|session|')[1];return u&&(u.openSessions||[]).find(s=>s.sessionId===id)}
+function selectedExercise(){const u=selectedUnit();return u&&u.exercises.find(e=>e.planId===$('exercise').value)}
+let currentPlanV729={planId:'MAIN',label:'Hauptplan'};
+function selectedPlanV729(){return currentPlanV729&&currentPlanV729.planId||'MAIN'}
+function load(){api('GET_PLANS_V728',[],plist=>{const p=$('plan');p.replaceChildren();(plist&&plist.length?plist:[{planId:'MAIN',label:'Hauptplan'}]).forEach(x=>{const o=document.createElement('option');o.value=x.planId;o.textContent=x.label+(x.code?' ('+x.code+')':'');p.appendChild(o)});p.onchange=()=>{const hit=(plist||[]).find(x=>x.planId===p.value);currentPlanV729=hit||{planId:p.value,label:p.value};captureDraft();openRequestV718++;sessionId=null;drafts={};busy(false);const request=++stateRequestV718;api('getTrainingStateV52',[null,selectedPlanV729()],data=>{if(request===stateRequestV718)initialize(data)})};const initialRequestV729=++stateRequestV718;api('getTrainingStateV52',[null,selectedPlanV729()],data=>{if(initialRequestV729===stateRequestV718)initialize(data)})})}
+function initialize(data,keepUnit,keepExercise){state=data;const weeks=$('week');const oldWeek=weeks.value;weeks.replaceChildren();for(let w=1;w<=Math.min(10000,state.maxWeek);w++){const opt=document.createElement('option');opt.value=String(w);opt.textContent='Woche '+w;weeks.appendChild(opt)}weeks.value=String(state.week);$('meta').textContent='Woche '+state.week+' · '+state.updatedAt+(state.planId&&state.planId!=='MAIN'?' · Plan '+(currentPlanV729&&currentPlanV729.label||state.planId):'');const u=$('unit');u.replaceChildren();state.units.forEach(x=>{const sessions=x.openSessions||[];if(sessions.length){sessions.forEach(s=>{const o=document.createElement('option');o.value=x.code+'|session|'+s.sessionId;o.textContent=x.code+' · GESTARTET · '+(s.trainerPlanTab||'Plantab nicht gebunden')+(sessions.length>1?' · '+new Date(s.begin).toLocaleString('de-DE'):'');u.appendChild(o)})}else{const o=document.createElement('option');o.value=x.code;o.textContent=x.code+' · '+x.status+(x.recommended?' · EMPFOHLEN':'');u.appendChild(o)}});const desired=keepUnit||state.recommendedUnit||state.units[0]?.code||'';const options=[...u.options];u.value=(options.find(o=>o.value===desired)||options.find(o=>o.value.split('|session|')[0]===desired)||options[0]||{}).value||'';chooseUnit(keepExercise)}
+function captureDraft(){if(!current||$('editor').classList.contains('hidden'))return;const rows=[...$('sets').querySelectorAll('.row')];const prior=drafts[current.planId]||{};drafts[current.planId]={sets:rows.map(r=>({weight:r.querySelector('.kg').value,reps:r.querySelector('.rep').value})),rir:$('rir').value,note:$('note').value,requestId:prior.requestId,requestFingerprint:prior.requestFingerprint}}
+function chooseUnit(keepExercise){busy(false);const unit=selectedUnit(),open=selectedOpenSessionV723();if(sessionId&&(!open||open.sessionId!==sessionId))drafts={};sessionId=null;$('startSession').textContent=open?'Gestartete Session fortsetzen':'Session starten';current=null;openRequestV718++;$('details').classList.add('hidden');$('editor').classList.add('hidden');$('exerciseVideoBox').classList.add('hidden');if(!unit)return;$('unitStatus').textContent=unit.completed+' von '+unit.total+' Übungen erfasst · '+unit.status;const sel=$('exercise');sel.replaceChildren();unit.exercises.forEach(x=>{const o=document.createElement('option');o.value=x.planId;o.textContent=x.position+'. '+x.exercise+(x.completed?' ✓':'')+' · '+x.setsPlanned+' Sätze geplant';sel.appendChild(o)});sel.value=keepExercise&&unit.exercises.some(x=>x.planId===keepExercise)?keepExercise:unit.exercises[0]?.planId||'';if(open){resumeSelectedV723(keepExercise)}else{info('Plantab, Woche und Einheit prüfen und anschließend die Session starten.')}}
+
+function bindSessionTabV723(tab){
+ // V7.29.21: Plantab-Dropdown entfallen — der gebundene Tab wird nur noch im Statustext angezeigt.
+ boundTrainerPlanTabV729=tab||'';
+ const meta=$('meta');if(meta&&tab)meta.textContent=meta.textContent+' · Plantab '+tab;
+}
+function resumeSelectedV723(){
+ const unit=selectedUnit(),open=selectedOpenSessionV723();if(!unit||!open)return;
+ const request=++openRequestV718,week=state.week,id=open.sessionId;busy(true);info('Gestartete Session wird geöffnet …');
+ rpcV722('resumeOpenSessionV723',[id,week,unit.code]).then(res=>{
+   if(request!==openRequestV718||state.week!==week||selectedOpenSessionV723()?.sessionId!==id)return;
+   busy(false);sessionId=res.sessionId;bindSessionTabV723(res.trainerPlanTab);info('Gestartete Session fortgesetzt · '+(res.trainerPlanTab||'Plantab nicht gebunden'));renderExercise();
+ }).catch(err=>{if(request===openRequestV718&&state.week===week&&selectedOpenSessionV723()?.sessionId===id){busy(false);failure(err)}});
+}
+
+function startSessionV721(){if(selectedOpenSessionV723()){resumeSelectedV723();return}const unit=selectedUnit();if(!unit){info('Bitte eine Trainingseinheit auswählen.',true);return}const request=++openRequestV718,expectedWeek=state.week,expectedUnit=unit.code;busy(true);info('Session wird gestartet …');let attempt=0;const run=()=>{attempt++;const call=google.script.run.withSuccessHandler(res=>{busy(false);if(request!==openRequestV718||!state||state.week!==expectedWeek||selectedUnit()?.code!==expectedUnit)return;sessionId=res.sessionId;unit.openSessions=[{sessionId:res.sessionId,trainerPlanTab:res.trainerPlanTab,begin:new Date().toISOString()}];unit.status='GESTARTET';initialize(state,unit.code)}).withFailureHandler(err=>{const msg=(err&&err.message)||String(err);if(request===openRequestV718&&msg.includes('SESSION_START_BUSY')&&attempt<4){info('Trainingstagebuch ist belegt. Neuer Startversuch '+(attempt+1)+' von 4 …');setTimeout(run,500*attempt);return}busy(false);failure(err)});call.openSessionV52(unit.code,state.week,'',selectedPlanV729())};run()}
+function renderExercise(){current=selectedExercise();if(!current)return;$('finished').classList.add('hidden');$('final').classList.add('hidden');$('choice').classList.remove('hidden');$('details').classList.remove('hidden');$('editor').classList.remove('hidden');$('exerciseVideoBox').classList.remove('hidden');refreshExerciseVideosV76();$('name').textContent=current.exercise+(current.completed?' ✓':'');$('targetSets').textContent=current.setsPlanned;$('targetReps').textContent=current.repTarget;$('targetWeight').textContent=current.suggestedWeights.filter(x=>x!=null).map(format).join(' / ')||'Körpergewicht / frei';$('technique').textContent=[current.technique,current.note].filter(Boolean).join(' · ');const p=current.previousRound;const hist=$('history');hist.replaceChildren();if(p&&p.sets.length){const title=document.createElement('h3');title.textContent='Vorherige Runde, Woche '+p.week;hist.appendChild(title);const table=document.createElement('table');const head=document.createElement('thead');const hr=document.createElement('tr');['Satz #','Gewicht','Wiederholungen'].forEach(t=>{const th=document.createElement('th');th.textContent=t;hr.appendChild(th)});head.appendChild(hr);table.appendChild(head);const body=document.createElement('tbody');p.sets.forEach(x=>{const tr=document.createElement('tr');[x.set,x.weight==null?'–':format(x.weight)+' kg',x.reps==null?'–':format(x.reps)].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td)});body.appendChild(tr)});table.appendChild(body);hist.appendChild(table)}
+ const sugg=current.suggestedWeights||[],prev=(current.previousRound&&current.previousRound.sets)||[],prevBySet={};prev.forEach(x=>{prevBySet[x.set]=x});const prevBox=$('prevHint');
+ if(prev.length){prevBox.textContent='Vorherige Runde (Woche '+current.previousRound.week+'): '+prev.map(x=>'Satz '+x.set+': '+(x.weight==null?'–':format(x.weight)+' kg')+' × '+(x.reps==null?'–':x.reps)+' Wdh').join(' · ');prevBox.classList.remove('hidden')}else{prevBox.textContent='';prevBox.classList.add('hidden')}
+ const draft=drafts[current.planId];const values=draft?draft.sets:Array.from({length:current.setsPlanned},(_,i)=>({weight:sugg[i]!=null?sugg[i]:(prevBySet[i+1]?prevBySet[i+1].weight:null),reps:prevBySet[i+1]?prevBySet[i+1].reps:''}));
+ $('sets').replaceChildren();values.forEach((s,i)=>addRow(i,s));$('rir').value=draft?draft.rir:'';$('note').value=draft?draft.note:'';
+ // Only rows explicitly belonging to this session may prefill the editor.
+ // Never use week/unit/exercise-wide currentSets, which mixes sessions.
+ if(!draft&&sessionId){const expectedSession=sessionId,expectedPlan=current.planId;busy(true);api('getSessionExerciseRowsV74',[expectedSession,expectedPlan],res=>{
+   if(sessionId!==expectedSession||!current||current.planId!==expectedPlan)return;
+   busy(false);if(drafts[expectedPlan])return;
+   const saved=(res&&res.sets)||[];
+   if(saved.length){$('sets').replaceChildren();saved.forEach((s,i)=>addRow(i,s));$('rir').value=saved[0].rir??'';$('note').value=saved[0].note||'';}
+ });}}
+
+function format(x){return x==null?'–':new Intl.NumberFormat('de-DE',{maximumFractionDigits:2}).format(x)}
+function addRow(i,data={}){if(i>=20){info('Maximal 20 Sätze je Übung. ',true);return}const line=document.createElement('div');line.className='row';const name=document.createElement('span');name.className='setnr';name.textContent=String(i+1);const kg=document.createElement('input');kg.className='kg';kg.type='text';kg.inputMode='decimal';kg.placeholder='kg';kg.value=data.weight==null?'':String(data.weight).replace('.',',');const rep=document.createElement('input');rep.className='rep';rep.type='number';rep.min='1';rep.max='100';rep.step='1';rep.inputMode='numeric';rep.placeholder=(current&&current.repTarget)?('Wdh. (Soll '+current.repTarget+')'):'Wdh.';rep.value=data.reps==null?'':data.reps;const del=document.createElement('button');del.className='danger';del.textContent='×';del.title='Zusatzsatz entfernen';del.disabled=i<current.setsPlanned;del.onclick=()=>{line.remove();renumber()};line.append(name,kg,rep,del);$('sets').appendChild(line)}
+function renumber(){[...$('sets').querySelectorAll('.row')].forEach((r,i)=>r.querySelector('.setnr').textContent=i+1)}
+function saveExercise(){
+ if(working||!current||!sessionId)return;
+ const planId=current.planId,unit=$('unit').value,expectedSession=sessionId;
+ captureDraft();const data=drafts[planId];
+ if(!data.sets.every(s=>s.reps!=='')){info('Bitte für alle Sätze Wiederholungen erfassen.',true);return}
+ const fingerprint=JSON.stringify([data.sets,data.rir,data.note]);
+ if(data.requestFingerprint!==fingerprint){data.requestFingerprint=fingerprint;data.requestId=(typeof crypto!=='undefined'&&crypto.randomUUID)?crypto.randomUUID():('v718-'+Date.now()+'-'+Math.random().toString(36).slice(2));}
+ busy(true);info('Speichere Übung …');
+ api('saveExerciseV51',[{sessionId:expectedSession,planId,sets:data.sets,rir:data.rir,note:data.note,requestId:data.requestId}],res=>{
+  busy(false);if(sessionId!==expectedSession)return;
+  delete drafts[planId];info('Übung gespeichert. Du kannst sie erneut öffnen und bearbeiten.');initialize(res.state,unit,planId);
+ });
+}
+function reviewSession(){if(!sessionId)return;captureDraft();api('getSessionSummaryV51',[sessionId],s=>{const box=$('summary');box.replaceChildren();const intro=document.createElement('p');intro.textContent='Plan '+s.unit+' · '+s.doneExercises+'/'+s.exercises.length+' Übungen · '+s.actualSets+' Sätze ('+s.plannedSets+' geplant) · '+format(s.volume)+' kg Trainingsvolumen';box.appendChild(intro);const table=document.createElement('table');const tbody=document.createElement('tbody');s.exercises.forEach(x=>{const tr=document.createElement('tr');[x.name,x.actual+'/'+x.planned+' Sätze',x.completed?'erfasst':'ausgelassen'].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td)});tbody.appendChild(tr)});table.appendChild(tbody);box.appendChild(table);$('choice').classList.add('hidden');$('details').classList.add('hidden');$('editor').classList.add('hidden');$('exerciseVideoBox').classList.add('hidden');$('final').classList.remove('hidden');window.scrollTo(0,0)})}
+function finishSession(){if(!sessionId)return;if(!['effort','energy','satisfaction'].every(id=>$(id).value)){info('Bitte alle drei Feedbackwerte angeben.',true);return}if(!confirm('Training verbindlich abschließen? Ausgelassene Übungen bleiben offen dokumentiert.'))return;busy(true);api('finishSessionV51',[{sessionId,effort:$('effort').value,energy:$('energy').value,satisfaction:$('satisfaction').value,note:$('feedback').value}],res=>{busy(false);$('final').classList.add('hidden');$('finished').classList.remove('hidden');$('finalReport').textContent='Plan '+res.unit+': '+res.actualSets+' Sätze · '+format(res.volume)+' kg · '+res.durationMin+' Minuten.';info('Training abgeschlossen.')})}
+$('week').onchange=()=>{captureDraft();openRequestV718++;sessionId=null;drafts={};busy(false);const request=++stateRequestV718,week=Number($('week').value);api('getTrainingStateV52',[week,selectedPlanV729()],data=>{if(request===stateRequestV718)initialize(data)})};
+let fullHistoryV53=[];
+function historyOptionV53(id,value,label){const o=document.createElement('option');o.value=value;o.textContent=label;$(id).appendChild(o)}
+function fillHistoryFiltersV53(){const oldWeek=$('histWeek').value,oldUnit=$('histUnit').value,oldExercise=$('histExercise').value;['histWeek','histUnit','histExercise'].forEach(id=>$(id).replaceChildren());historyOptionV53('histWeek','','Alle Wochen');historyOptionV53('histUnit','','Alle Pläne');historyOptionV53('histExercise','','Alle Übungen');[...new Set(fullHistoryV53.map(x=>x.week))].sort((a,b)=>b-a).forEach(x=>historyOptionV53('histWeek',String(x),'Woche '+x));[...new Set(fullHistoryV53.map(x=>x.unit))].sort().forEach(x=>historyOptionV53('histUnit',x,'Plan '+x));$('histWeek').value=oldWeek;$('histUnit').value=oldUnit;fillHistoryExercisesV53(oldExercise)}
+function fillHistoryExercisesV53(previous){const el=$('histExercise');el.replaceChildren();historyOptionV53('histExercise','','Alle Übungen');const matches=fullHistoryV53.filter(x=>!$('histUnit').value||x.unit===$('histUnit').value);[...new Map(matches.map(x=>[x.exerciseId,x.exercise]))].sort((a,b)=>a[1].localeCompare(b[1],'de')).forEach(([id,name])=>historyOptionV53('histExercise',id,name));el.value=previous||''}
+function renderHistoryV53(){const w=$('histWeek').value,u=$('histUnit').value,e=$('histExercise').value,q=$('histSearch').value.trim().toLowerCase(),key=$('histSort').value,direction=$('histDirection').value==='asc'?1:-1;const items=fullHistoryV53.filter(x=>(!w||String(x.week)===w)&&(!u||x.unit===u)&&(!e||x.exerciseId===e)&&(!q||x.exercise.toLowerCase().includes(q)));items.sort((a,b)=>{const av=a[key],bv=b[key];if(av==null)return bv==null?0:1;if(bv==null)return -1;return (typeof av==='number'&&typeof bv==='number'?av-bv:String(av).localeCompare(String(bv),'de',{numeric:true}))*direction});$('historyCount').textContent=items.length+' Sätze';const body=$('historyRows');body.replaceChildren();const fragment=document.createDocumentFragment();items.forEach(x=>{const tr=document.createElement('tr');[x.week,x.unit,x.exercise,x.set,x.weight==null?'–':format(x.weight)+' kg',x.reps==null?'–':x.reps,x.trend+(x.trendPct==null?'':' '+format(x.trendPct)+'%')].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td)});fragment.appendChild(tr)});body.appendChild(fragment)}
+$('historyButton').onclick=()=>api('getTrainingHistoryV52',[{}],items=>{fullHistoryV53=items||[];fillHistoryFiltersV53();renderHistoryV53();$('historyOverview').classList.remove('hidden');$('details').classList.add('hidden');$('editor').classList.add('hidden');$('exerciseVideoBox').classList.add('hidden')});
+$('histUnit').onchange=()=>{fillHistoryExercisesV53('');renderHistoryV53()};['histWeek','histExercise','histSearch','histSort','histDirection'].forEach(id=>$(id).addEventListener(id==='histSearch'?'input':'change',renderHistoryV53));
+$('standaloneHistory').onclick=()=>api('getHistoryAppUrlV53',[],url=>{if(url)window.open(url,'_blank');else info('Web-App noch nicht bereitgestellt.',true)});
+$('historyClose').onclick=()=>{$('historyOverview').classList.add('hidden');renderExercise()};
+$('historySessions').onclick=()=>api('recentSessionsV51',[selectedUnit()?.code],items=>{const box=$('sessionList');box.replaceChildren();items.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Woche '+x.week+' · '+x.begin+' · '+x.status+(x.planId&&x.planId!=='MAIN'?' · '+x.planId:'');b.onclick=()=>{if(x.status!=='IN_BEARBEITUNG'&&!confirm('Diese Session zur Bearbeitung wieder öffnen?'))return;const done=res=>{sessionId=x.sessionId;const psel=$('plan');if(x.planId&&psel){const opt=[...psel.options].find(o=>o.value===x.planId);if(opt)psel.value=x.planId;currentPlanV729={planId:x.planId,label:opt?opt.textContent:x.planId}}info('Session ausgewählt.');api('getTrainingStateV52',[x.week,x.planId||'MAIN'],data=>initialize(data,x.unit+'|session|'+x.sessionId)) ;box.classList.add('hidden')};if(x.status==='IN_BEARBEITUNG')done();else api('reopenSessionV51',[x.sessionId],done)};box.appendChild(b)});if(!items.length)box.textContent='Keine Sessions vorhanden.';box.classList.remove('hidden')});$('unit').onchange=()=>{captureDraft();chooseUnit()};$('startSession').onclick=startSessionV721;$('exercise').onchange=()=>{captureDraft();if(sessionId)renderExercise()};$('addSet').onclick=()=>{if($('sets').querySelectorAll('.row').length>=20){info('Maximal 20 Sätze.',true);return}addRow($('sets').querySelectorAll('.row').length,{weight:'',reps:''})};$('save').onclick=saveExercise;$('review').onclick=reviewSession;$('back').onclick=()=>{$('final').classList.add('hidden');$('choice').classList.remove('hidden');renderExercise()};$('finish').onclick=finishSession;$('reopen').onclick=()=>api('reopenSessionV51',[sessionId],res=>{info('Session wieder geöffnet.');initialize(res.state,$('unit').value)});document.addEventListener('DOMContentLoaded',load);
+
+function refreshExerciseVideosV76(){
+ const box=$('exerciseVideoList');box.replaceChildren();
+ const id=sessionId,plan=current&&current.planId;
+ if(!id||!plan)return;
+ api('GET_EXERCISE_VIDEOS_V76',[id,plan],items=>{
+   if(sessionId!==id||!current||current.planId!==plan)return;
+   box.replaceChildren();
+   if(!items||!items.length){box.textContent='Noch kein Video für diese Übung gespeichert.';return}
+   items.forEach(v=>{const line=document.createElement('p'),a=document.createElement('a');a.href=v.url;a.target='_blank';a.rel='noopener';a.textContent='Video vom '+v.date+' öffnen';line.append(a);box.append(line)});
+ });
+}
+var videoUploadingV78=false;
+function uploadExerciseVideoV76(){
+ if(videoUploadingV78)return;
+ if(!sessionId||!current)return;
+ const file=$('exerciseVideo').files[0],status=$('videoStatus'),button=$('uploadExerciseVideo');
+ if(!file){status.textContent='Bitte ein Video auswählen oder aufnehmen.';return}
+ if(file.size<100||file.size>40*1024*1024){status.textContent='Maximal 40 MB pro Video erlaubt.';return}
+ const id=sessionId,plan=current.planId;
+ videoUploadingV78=true;button.disabled=true;
+ status.textContent='Upload wird gestartet …';
+ function finish(ok,text){videoUploadingV78=false;button.disabled=false;status.textContent=text;
+   if(ok){$('exerciseVideo').value='';if(sessionId===id&&current&&current.planId===plan)refreshExerciseVideosV76()}}
+ function failed(err){finish(false,'Upload nicht abgeschlossen: '+(err&&err.message||err)+'. Bitte erneut versuchen.')}
+ function step(uploadId,offset,chunkSize,failures){
+   if(offset>=file.size){failed('Datei nicht vollständig bestätigt.');return}
+   const part=file.slice(offset,Math.min(file.size,offset+chunkSize)),reader=new FileReader();
+   status.textContent='Video wird hochgeladen: '+Math.floor(100*offset/file.size)+' %';
+   reader.onerror=()=>failed('Videoabschnitt konnte nicht gelesen werden.');
+   reader.onload=()=>{
+     const chunk=String(reader.result||'').split(',')[1]||'';
+     google.script.run.withSuccessHandler(res=>{
+       if(res.complete){finish(true,'Video gespeichert (100 %).');return}
+       if(typeof res.offset!=='number'||res.offset<=offset){failed('Upload hat keinen Fortschritt gemeldet.');return}
+       step(uploadId,res.offset,chunkSize,0);
+     }).withFailureHandler(err=>{
+       if(failures>=2){failed(err);return}
+       status.textContent='Verbindung prüfen, Upload wird fortgesetzt …';
+       google.script.run.withSuccessHandler(res=>{
+         if(res.complete){finish(true,'Video gespeichert (100 %).');return}
+         if(!Number.isSafeInteger(res.offset)||res.offset<0||res.offset>file.size){failed('Ungültige Uploadposition.');return}
+         step(uploadId,res.offset,chunkSize,failures+1);
+       }).withFailureHandler(failed).VIDEO_UPLOAD_STATUS_V78(uploadId);
+     }).SEND_VIDEO_CHUNK_V78(uploadId,offset,chunk);
+   };
+   reader.readAsDataURL(part);
+ }
+ google.script.run.withSuccessHandler(res=>{
+   step(res.uploadId,res.offset,res.chunkSize,0);
+ }).withFailureHandler(failed).BEGIN_VIDEO_UPLOAD_V78({
+   sessionId:id,planId:plan,mime:file.type,filename:file.name,size:file.size
+ });
+}
+// Settings are deliberately in the athlete-facing training app, not the coach interface.
+function loadAthleteVideoFolderV710(){
+ const current=$('athleteFolderCurrent'),status=$('athleteFolderStatus');
+ current.textContent='Speicherort wird geladen …';status.textContent='';
+ google.script.run.withSuccessHandler(data=>{
+   current.replaceChildren();
+   if(data&&data.configured){
+     const label=document.createElement('span');label.textContent='Aktiv: '+data.name+' ';
+     const link=document.createElement('a');link.href=data.url;link.target='_blank';link.rel='noopener';link.textContent='Ordner öffnen';
+     current.append(label,link);
+     if(data.warning)status.textContent=data.warning;
+   } else current.textContent='Noch kein Speicherort gewählt. Bitte den freigegebenen Ordnerlink eintragen.';
+ }).withFailureHandler(err=>{
+   current.textContent='Ordnerstatus konnte nicht geladen werden.';
+   status.textContent=(err&&err.message)||String(err);
+ }).GET_VIDEO_FOLDER_V710();
+}
+function saveAthleteVideoFolderV710(){
+ const link=$('athleteFolderLink').value.trim(),button=$('athleteFolderSave');
+ if(!link){$('athleteFolderStatus').textContent='Bitte einen Google-Drive-Ordnerlink eingeben.';return}
+ if(!confirm('Neuen Ordner für künftige Trainingsvideos festlegen? Bereits gespeicherte Videos bleiben an ihrem bisherigen Ort.'))return;
+ button.disabled=true;$('athleteFolderStatus').textContent='Prüfe Freigabe und Schreibrecht …';
+ google.script.run.withSuccessHandler(result=>{
+   button.disabled=false;
+   $('athleteFolderLink').value='';$('athleteFolderStatus').textContent='Gespeichert: '+result.name;
+   loadAthleteVideoFolderV710();
+ }).withFailureHandler(err=>{
+   button.disabled=false;
+   $('athleteFolderStatus').textContent=(err&&err.message)||String(err);
+ }).SET_VIDEO_FOLDER_V710(link);
+}
+$('videoFolderSettings').addEventListener('toggle',()=>{
+ if($('videoFolderSettings').open)loadAthleteVideoFolderV710();
+});
+$('openVideoFolderSettings').onclick=()=>{
+ const settings=$('videoFolderSettings');settings.open=true;
+ settings.scrollIntoView({behavior:'smooth',block:'start'});
+};
+$('athleteFolderSave').onclick=saveAthleteVideoFolderV710;
+$('athleteFolderReload').onclick=loadAthleteVideoFolderV710;
+
+$('uploadExerciseVideo').onclick=uploadExerciseVideoV76;
+</script></body></html>

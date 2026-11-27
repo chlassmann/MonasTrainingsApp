@@ -1,0 +1,6 @@
+*.xlsx
+*.xlsx.bak*
+__pycache__/
+*.pyc
+sim_data.json
+.clasp.json.bak*
