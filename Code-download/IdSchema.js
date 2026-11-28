@@ -9,6 +9,11 @@
 //   Uebung   <session>_<uebungs-slug>               REGEN-RA_1_REGEN-RA_A_Beinheben
 //   Satz     <uebung>_<satz-nr>                     REGEN-RA_1_REGEN-RA_A_Beinheben_1
 //
+//   V8.1: Das Uebungs-Segment ist die Plan_ID (z. B. W1-A-2 bzw. P-<uuid>), nicht der
+//   Uebungsname — sonst kollidieren die Satz-IDs, wenn dieselbe Uebung mehrfach in einer
+//   Einheit geplant ist (satzIdForPlanRow_). Aeltere zeilen mit uebungsnamen-basierten IDs
+//   werden beim erneuten Speichern automatisch als ERSETZT deaktiviert.
+//
 // Overwrite-Semantik: Wird ein Eintrag (Satz, Session, ...) ueberschrieben, bleibt die ID
 // stabil, der Datensatz wird ersetzt und Rev wird um 1 erhoeht. (ID, Rev) ist damit eindeutig;
 // die ID allein adressiert den logischen Slot. Umsetzung: upsertByIdRev_().
@@ -98,6 +103,20 @@ function satzId_(exerciseId,satzNr){
 /** Satz-ID direkt aus Session-ID + Uebungsname + Satz-Nr. */
 function satzIdForSession_(sessionId,uebung,satzNr){
   return satzId_(exerciseId_(sessionId,uebung),satzNr);
+}
+
+/** V8.1: Uebungs-Segment der Satz-ID auf Basis der Plan_ID (eindeutig pro Planzeile).
+ *  Kommt dieselbe Uebung mehrfach in einer Einheit vor (z. B. zwei schwere Saetze + Finisher),
+ *  kollidieren Satz-IDs auf Uebungsnamen-Basis — die Plan_ID trennt die Vorkommen sauber.
+ *  Fallback auf den Uebungsnamen, wenn keine Plan_ID vorhanden ist. */
+function satzExerciseSegment_(planRow){
+  const pid=String((planRow&&planRow.Plan_ID)||'').trim();
+  return pid||String((planRow&&planRow.Uebung)||'');
+}
+
+/** V8.1: Satz-ID direkt aus Session-ID + Planzeile + Satz-Nr. */
+function satzIdForPlanRow_(sessionId,planRow,satzNr){
+  return satzId_(exerciseId_(sessionId,satzExerciseSegment_(planRow)),satzNr);
 }
 
 /** Strenger Parser. Liefert {valid, level, raw, plan, week?, unit?, exercise?, satz?}.

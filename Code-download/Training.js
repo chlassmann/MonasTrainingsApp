@@ -351,7 +351,8 @@ function saveExerciseV51(payload){
     const rawRir=payload.rir==null?'':String(payload.rir).trim(),rir=rawRir?v5Number_(rawRir):null;
     if(rawRir&&(rir==null||rir<0||rir>10))throw new Error('RIR muss zwischen 0 und 10 liegen.');
     const noteText=safeText_(String(payload.note||'').slice(0,2000));
-    const sessionIdStr=String(session.Session_ID),exerciseId=exerciseId_(sessionIdStr,String(plan.Uebung));
+    // V8.1: Satz-IDs basieren auf der Plan_ID (eindeutig pro Planzeile) — dieselbe Uebung darf mehrfach im Plan vorkommen.
+    const sessionIdStr=String(session.Session_ID),exerciseId=exerciseId_(sessionIdStr,satzExerciseSegment_(plan));
     const now=new Date(),rows=payload.sets.map(function(item,i){
       const rawWeight=item.weight==null?'':String(item.weight).trim(),kg=rawWeight?v5Number_(rawWeight):null,reps=v5Number_(item.reps);
       if(rawWeight&&kg==null)throw new Error('Satz '+(i+1)+': Ungültiges Gewicht.');
@@ -371,10 +372,12 @@ function saveExerciseV51(payload){
       const id=String(r[map.Record_ID]||'');
       const isOwn=newIds.indexOf(id)>=0;
       if(isOwn){
-        // V8.0-ID: Satz-ID bettet Session+Planposition ein; Restriktion als Plausibilitaet pruefen.
+        // V8.1: Satz-ID bettet Session + Plan_ID ein — bei identischer Satz-ID muessen Session,
+        // Woche und Einheit uebereinstimmen (Plan_ID ist im ID-Segment kodiert). Uebung_ID /
+        // Planposition_ID duerfen sich durch Re-Imports geaendert haben und werden nicht mehr
+        // hart geprueft; doppelte Uebungen im Plan erzeugen eigene Satz-IDs (satzIdForPlanRow_).
         if(String(r[map.Session_ID])!==sessionIdStr||Number(r[map.Woche])!==Number(plan.Woche)||
-           String(r[map.Einheit])!==String(plan.Einheit)||String(r[map.Uebung_ID])!==String(plan.Uebung_ID)||
-           !samePlanPosition_({Position:r[map.Position],Uebung_ID:r[map.Uebung_ID],Planposition_ID:r[map.Planposition_ID],Trainingsplan_ID:r[map.Trainingsplan_ID]},plan))
+           String(r[map.Einheit])!==String(plan.Einheit))
            throw new Error('Satz-ID '+id+' gehört bereits zu einer anderen Session/Übung. Bitte Seite neu laden.');
         const setNumber=Number(r[map.Satz_Nr]),expected=rows[setNumber-1];
         if(!expected||String(expected.Record_ID)!==id)
@@ -415,7 +418,7 @@ function saveExerciseV51(payload){
     return {sessionId:sessionIdStr,week:Number(plan.Woche)};
   });
   try{scheduleOneShotUpdate_();}catch(error){Logger.log('V7.18: Synchronisationsplanung: '+String(error));}
-  const ss=installedSpreadsheet_(),snap=readSnapshot_(ss),planId=planNormalize_(getSession_(ss,saved.sessionId).Trainingsplan_ID);
+  const ss=installedSpreadsheet_(),snap=readSnapshotCached_(ss),planId=planNormalize_(getSession_(ss,saved.sessionId).Trainingsplan_ID); // V8.1: frischer Read nach Write, direkt wieder cachen
   return {ok:true,planId:planId,summary:sessionSummary_(ss,saved.sessionId,snap),state:trainingState_(ss,saved.week,snap,planId)};
 }
 
@@ -479,9 +482,20 @@ function moveSession_(sessionId,week,unit){
   sh.getRange(idx+2,1,1,h.length).setValues([rows[idx]]);
   const zs=requireSheet_(ss,'Trainingssaetze'),hz=headers_(zs),mz=headerMap_(hz);
   const zrows=zs.getRange(2,1,zs.getLastRow()-1,hz.length).getValues();
+  // V8.1: Ziel-Planzeilen der neuen Woche/Einheit laden, damit Satz-IDs ueber die Plan_ID
+  // neu gebildet werden (doppelte Uebungen kollidieren sonst auf uebungsnamen-basierten IDs).
+  const targetPlan=readObjects_(ss,'Trainingsplan_Coach').filter(function(p){
+    return Number(p.Woche)===week&&String(p.Einheit)===unit&&planNormalize_(p.Trainingsplan_ID)===planId&&v5Bool_(p.Aktiv);
+  });
   const dirty=[];
   zrows.forEach(function(r,i){
-   if(String(r[mz.Session_ID])===String(sessionId)){r[mz.Session_ID]=newSessionId;r[mz.Woche]=week;r[mz.Einheit]=unit;r[mz.Record_ID]=satzIdForSession_(newSessionId,String(r[mz.Uebung]),Number(r[mz.Satz_Nr]));dirty.push(i);}
+   if(String(r[mz.Session_ID])===String(sessionId)){
+     r[mz.Session_ID]=newSessionId;r[mz.Woche]=week;r[mz.Einheit]=unit;
+     const pr=targetPlan.find(function(p){return samePlanPosition_({Position:r[mz.Position],Uebung_ID:r[mz.Uebung_ID],Planposition_ID:r[mz.Planposition_ID],Trainingsplan_ID:r[mz.Trainingsplan_ID]},p)&&String(p.Uebung_ID)===String(r[mz.Uebung_ID]);})
+            ||targetPlan.find(function(p){return Number(p.Position)===Number(r[mz.Position])&&trainerBacksyncNameKey_(String(p.Uebung))===trainerBacksyncNameKey_(String(r[mz.Uebung]));});
+     r[mz.Record_ID]=pr?satzIdForPlanRow_(newSessionId,pr,Number(r[mz.Satz_Nr])):satzIdForSession_(newSessionId,String(r[mz.Uebung]),Number(r[mz.Satz_Nr]));
+     dirty.push(i);
+   }
   });
   writeChangedBlocks_(zs,2,zrows,dirty);
   logRuntime_('INFO','SESSION_MOVED',{sessionId:sessionId,newSessionId:newSessionId,planId:planId,from:from,to:{week:week,unit:unit},sets:dirty.length});
@@ -492,7 +506,7 @@ function moveSession_(sessionId,week,unit){
 function recentSessionsV51(unit){
  const ss=installedSpreadsheet_();
  if(!ss.getSheetByName('Trainingssessions'))return [];
- return sessions_(ss).filter(function(s){return !unit||String(s.Einheit)===String(unit);})
+ return readSnapshotCached_(ss).sessions.filter(function(s){return !unit||String(s.Einheit)===String(unit);}) // V8.1: Lese-Cache
    .sort(function(a,b){return new Date(b.Beginn)-new Date(a.Beginn);})
    .slice(0,10).map(function(s){return {sessionId:String(s.Session_ID),unit:String(s.Einheit),week:Number(s.Woche),planId:planNormalize_(s.Trainingsplan_ID),trainerPlanTab:String(s.Trainer_Plantab||''),status:String(s.Status),begin:s.Beginn instanceof Date?Utilities.formatDate(s.Beginn,V5.TZ,'dd.MM.yyyy HH:mm'):String(s.Beginn)};});
 }
@@ -522,7 +536,7 @@ function repsTarget_(value) {
 function getTrainingStateV52(week,planId) {
   planId=planNormalize_(planId);
   const ss=installedSpreadsheet_();
-  let snap=readSnapshot_(ss);
+  let snap=readSnapshotCached_(ss); // V8.1: Lese-Cache (bei Schreibzugriff via Stamp ungueltig)
   const access=progressionAccess_(ss,snap,planId);
   const requested=Number(week);
   // Ohne explizite Woche wird die aktive Woche (Aktive_Woche_Override bzw. Startdatum)
@@ -538,7 +552,7 @@ function getTrainingStateV52(week,planId) {
 }
 function openSessionV52(unit,week,trainerPlanTab,planId){
   planId=planNormalize_(planId);
-  const ss=installedSpreadsheet_(),snap=readSnapshot_(ss),access=progressionAccess_(ss,snap,planId);
+  const ss=installedSpreadsheet_(),snap=readSnapshotCached_(ss),access=progressionAccess_(ss,snap,planId); // V8.1: Lese-Cache (Lock-Pfad liest frisch)
   const requested=Number(week);
   if(!Number.isInteger(requested)||requested<1)throw new Error('TRAINING_WEEK_INVALID: Bitte eine gueltige Trainingswoche auswaehlen.');
   if(requested>access.unlockedWeek)throw new Error('TRAINING_WEEK_LOCKED: Woche '+requested+' ist noch nicht freigegeben. Bitte zuerst Woche '+access.unlockedWeek+' vollstaendig abschliessen.');
@@ -581,7 +595,7 @@ function historyData_(ss,setsIn) {
 
 function getTrainingHistoryV52(filters){
  const ss=installedSpreadsheet_(),f=filters||{};
- return historyData_(ss).filter(function(x){return (!f.planId||planNormalize_(f.planId)===x.planId)&&(!f.week||Number(f.week)===x.week)&&(!f.unit||String(f.unit)===x.unit)&&(!f.exerciseId||String(f.exerciseId)===x.exerciseId);});
+ return historyData_(ss,readSnapshotCached_(ss).sets).filter(function(x){return (!f.planId||planNormalize_(f.planId)===x.planId)&&(!f.week||Number(f.week)===x.week)&&(!f.unit||String(f.unit)===x.unit)&&(!f.exerciseId||String(f.exerciseId)===x.exerciseId);});
 }
 
 function getHistoryAppUrlV53() {
@@ -592,15 +606,17 @@ function getHistoryAppUrlV53() {
 
 function getSessionExerciseRowsV74(sessionId,planId) {
   const ss=installedSpreadsheet_();
-  const session=getSession_(ss,sessionId);
-  const plan=readObjects_(ss,'Trainingsplan_Coach').find(function(p){
+  const snap=readSnapshotCached_(ss); // V8.1: Lese-Cache
+  const session=(snap.sessions||[]).find(function(x){return String(x.Session_ID)===String(sessionId);});
+  if(!session)throw new Error('Session nicht gefunden. Bitte neu öffnen.');
+  const plan=(snap.plan||[]).find(function(p){
     return String(p.Plan_ID)===String(planId)&&Number(p.Woche)===Number(session.Woche)&&String(p.Einheit)===String(session.Einheit)&&planNormalize_(p.Trainingsplan_ID)===planNormalize_(session.Trainingsplan_ID);
   });
   if(!plan){
     Logger.log('V7.18 EXERCISE_MISMATCH session='+String(sessionId)+' week='+session.Woche+' unit='+session.Einheit+' plan='+String(planId));
     throw new Error('Die Übung passt nicht mehr zur geöffneten Session. Bitte Trainingsansicht neu laden.');
   }
-  const matching=readObjects_(ss,'Trainingssaetze').filter(function(s){
+  const matching=(snap.sets||[]).filter(function(s){
     return v5Bool_(s.Aktiv)&&String(s.Session_ID||'')===String(sessionId)&&
       Number(s.Woche)===Number(session.Woche)&&String(s.Einheit)===String(session.Einheit)&&
       String(s.Uebung_ID)===String(plan.Uebung_ID)&&samePlanPosition_(s,plan);
@@ -647,7 +663,8 @@ function attachOpenSessions_(units,sessions,week){
 }
 /** Resume without changing status, start time, bound tab or stored sets. */
 function resumeOpenSessionV723(sessionId,week,unit){
-  const ss=installedSpreadsheet_(),session=getSession_(ss,sessionId);
+  const ss=installedSpreadsheet_(),session=readSnapshotCached_(ss).sessions.find(function(x){return String(x.Session_ID)===String(sessionId);}); // V8.1: Lese-Cache
+  if(!session)throw new Error('Session nicht gefunden. Bitte neu öffnen.');
   if(String(session.Status)!=='IN_BEARBEITUNG')throw new Error('SESSION_NOT_OPEN: Diese Session ist nicht mehr gestartet. Bitte neu laden.');
   if(Number(session.Woche)!==Number(week)||String(session.Einheit)!==String(unit))throw new Error('SESSION_SELECTION_CHANGED: Woche oder Einheit stimmen nicht mit der Session ueberein.');
   return {sessionId:String(session.Session_ID),week:Number(session.Woche),unit:String(session.Einheit),trainerPlanTab:String(session.Trainer_Plantab||'')};

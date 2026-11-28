@@ -75,7 +75,7 @@ const sandbox = {
   SpreadsheetApp: { openById(id) { if (id === '1UW31EbTc2COSbyxEEnb7hzs1R1pelbFWRc4a-8X1m-8') return makeWorkbook('stagebuch'); if (id === '1oiePyNhiiDC_EvDYanE1H1Pd80cUV2mKKxIzgsAwyiM') return makeWorkbook('trainer'); throw new Error('openById unknown: ' + id); }, getUi() { throw new Error('no ui in webapp'); } },
   PropertiesService: { getScriptProperties() { return { getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }; } },
   LockService: { getScriptLock() { return { tryLock: () => true, releaseLock() {} }; }, getUserLock() { return { tryLock: () => true, releaseLock() {} }; } },
-  CacheService: { getScriptCache() { const m = new Map(); return { get: k => m.get(k) || null, put: (k, v) => m.set(k, v) }; } },
+  CacheService: { getScriptCache() { if (!sandbox.__simCache) sandbox.__simCache = new Map(); const m = sandbox.__simCache; return { get: k => (m.has(k) ? m.get(k) : null), put: (k, v) => m.set(k, v), remove: k => m.delete(k) }; } },
   Utilities: {
     getUuid: () => crypto.randomUUID(),
     formatDate: (d, tz, fmt) => d.toISOString(),

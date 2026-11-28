@@ -347,8 +347,9 @@ function trainerActualApply_(weeks,automatic,tolerateMissingSheets,planId){
               sessions.push({Session_ID:sessionId,Trainingsplan_ID:planId,Woche:week,Einheit:unit,Status:'IN_BEARBEITUNG'});
               session.id=sessionId;
             }
-            // V8.0-ID: stabile Satz-ID <Session>_<UebungsSlug>_<SatzNr> (ref bleibt interne Prüf-Referenz).
-            const id=satzIdForSession_(sessionId,String(plan.Uebung),item.setNr);
+            // V8.1: stabile Satz-ID <Session>_<Plan_ID-Slug>_<SatzNr> — Plan_ID statt Uebungsname,
+            // damit dieselbe Uebung mehrfach im Plan vorkommen darf (ref bleibt interne Prüf-Referenz).
+            const id=satzIdForPlanRow_(sessionId,plan,item.setNr);
             const newRow={Record_ID:id,Rev:1,Datum:new Date(),Trainingsplan_ID:planId,Woche:week,Einheit:unit,Uebung_ID:String(plan.Uebung_ID),
               Uebung:String(plan.Uebung),Muskelgruppe:String(plan.Muskelgruppe||''),Satz_Nr:item.setNr,
               Gewicht_kg:item.weight,Wiederholungen:item.reps,RIR:'',Notiz:'',Quelle:TRAINER_ACTUAL_V719.source,

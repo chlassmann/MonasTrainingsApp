@@ -207,6 +207,47 @@ function setIndex_(sets) {
   return {byEx:byEx,byWeekUnit:byWeekUnit};
 }
 
+/** V8.1 Performance: CacheService-Snapshot fuer LESENDE Zugriffe (bisher las jeder google.script.run
+ * alle drei Blaetter komplett). Key enthaelt einen Stamp, der bei jedem Schreibzugriff
+ * (withLock_/markReportsDirty_) neu gewuerfelt wird — nach writes ist der Cache sofort ungueltig.
+ * Zusaetzlich kurze TTL als Schranke gegen Out-of-Band-Aenderungen direkt im Blatt.
+ * Payload wird in Chunks <= 80 KB abgelegt (CacheService-Limit 100 KB pro Key). */
+const SNAP_CACHE_TTL_V8=300,SNAP_CACHE_CHUNK_V8=80*1024;
+function bumpSnapshotCache_(){
+  try{PropertiesService.getScriptProperties().setProperty('V8_SNAP_STAMP',String(Date.now())+'-'+Utilities.getUuid());}catch(e){}
+}
+function cachePutChunked_(cache,key,value,ttl){
+  const n=Math.max(1,Math.ceil(value.length/SNAP_CACHE_CHUNK_V8));
+  cache.put(key,'n='+n,ttl);
+  for(let i=0;i<n;i++)cache.put(key+'#'+i,value.substr(i*SNAP_CACHE_CHUNK_V8,SNAP_CACHE_CHUNK_V8),ttl);
+}
+function cacheGetChunked_(cache,key){
+  const head=cache.get(key);
+  if(head==null)return null;
+  const n=Number(String(head).replace(/^n=/,''));
+  if(!Number.isInteger(n)||n<1||n>2000)return null;
+  let out='';
+  for(let i=0;i<n;i++){const part=cache.get(key+'#'+i);if(part==null)return null;out+=part;}
+  return out;
+}
+/** Cache-aside-Variante von readSnapshot_ fuer read-only Endpunkte. Schreibpfade lesen weiter readSnapshot_ (frisch). */
+function readSnapshotCached_(ss){
+  const p=PropertiesService.getScriptProperties(),stamp=String(p.getProperty('V8_SNAP_STAMP')||'0');
+  const cache=CacheService.getScriptCache(),key='snapv8_'+ss.getId()+'_'+stamp;
+  const hit=cacheGetChunked_(cache,key);
+  if(hit!=null){
+    try{
+      const o=JSON.parse(hit);
+      if(o&&Array.isArray(o.plan)&&Array.isArray(o.sets)&&Array.isArray(o.sessions))
+        return {plan:o.plan,sets:o.sets,sessions:o.sessions,idx:setIndex_(o.sets)};
+    }catch(e){}
+  }
+  const snap=readSnapshot_(ss);
+  try{cachePutChunked_(cache,key,JSON.stringify({plan:snap.plan,sets:snap.sets,sessions:snap.sessions}),SNAP_CACHE_TTL_V8);}
+  catch(e){try{Logger.log('V8.1 snapshot cache put fehlgeschlagen: '+e);}catch(e2){}}
+  return snap;
+}
+
 /** Ein Lesevorgang je Aufruf: Plan, Saetze, Sessions und Index. Nach Schreibzugriffen neu erzeugen. */
 function readSnapshot_(ss) {
   const plan=readObjects_(ss,'Trainingsplan_Coach'),sets=readObjects_(ss,'Trainingssaetze');
@@ -477,7 +518,7 @@ function withLock_(fn) {
   if(!lock.tryLock(8000))throw new Error('Das Trainingstagebuch ist kurzzeitig belegt. Bitte nach einigen Sekunden erneut versuchen.');
   RUNTIME__.lockDepth++;
   logRuntime_('INFO','LOCK_ACQUIRED',{waitMs:Date.now()-at});
-  try{return fn();}finally{RUNTIME__.lockDepth--;lock.releaseLock();}
+  try{return fn();}finally{RUNTIME__.lockDepth--;if(RUNTIME__.lockDepth===0)bumpSnapshotCache_();lock.releaseLock();} // V8.1: Snapshot-Cache nach Schreib-Lock ungueltig
 }
 
 /** V7.22: Properties mutations require a lock; nested calls reuse the outer lock. */
@@ -597,6 +638,7 @@ function buildHistory_(ss,setsIn){
 /** Mark original sync + reports dirty. Enqueue only after a real data change. */
 function markReportsDirty_(skipSchedule,forceSchedule){
   const p=PropertiesService.getScriptProperties();
+  bumpSnapshotCache_(); // V8.1: Snapshot-Cache nach Schreibzugriff ungueltig machen
   const stamp=String(Date.now())+'-'+Utilities.getUuid();
   p.setProperties({'V54_DIRTY_AT':stamp,'V713_SYNC_DIRTY':stamp},false);
   p.deleteProperty('V713_RETRY_COUNT');
