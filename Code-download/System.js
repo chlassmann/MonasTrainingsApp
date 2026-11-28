@@ -344,19 +344,45 @@ function UPDATE_START_LINKS_V70() {
   });
 }
 
+/** V8.1: gemeinsame Link-Helfer (Start-Tab + Burger-Menue der Web-App). */
+function webAppBase_(ss){
+  let web=String(getConfig_(ss,'WebApp_URL')||'').trim();
+  if(!web){try{web=String(ScriptApp.getService().getUrl()||'').trim();}catch(e){web='';}}
+  return web?web.replace(/([?&])view=[^&#]*/g,'$1').replace(/[?&]$/,''):'';
+}
+function webAppRoute_(base,view,tab){
+  return !base?'':base+(base.indexOf('?')>=0?'&':'?')+'view='+view+(tab?'&tab='+tab:'');
+}
+function formPublishedUrl_(idKey){
+  const id=PropertiesService.getScriptProperties().getProperty(idKey);
+  if(!id)return '';
+  try{return FormApp.openById(id).getPublishedUrl()||'';}catch(e){return '';}
+}
+function sheetGidLink_(ss,name){
+  const target=ss.getSheetByName(name);
+  return target?ss.getUrl()+'#gid='+target.getSheetId():'';
+}
+/** V8.1 Burger-Menue der Web-App: die Web-App-Funktionen wie auf dem START-Tab. */
+function GET_APP_MENU_V8(){
+  const ss=installedSpreadsheet_(),base=webAppBase_(ss);
+  return [
+    {label:'Training erfassen',url:base},
+    {label:'Trainingshistorie (Web-App)',url:webAppRoute_(base,'history')},
+    {label:'Visualisierung (Web-App)',url:webAppRoute_(base,'history','charts')},
+    {label:'Coach-Verwaltung (Web-App)',url:webAppRoute_(base,'coach')},
+    {label:'Tages-Check-in (Formular)',url:formPublishedUrl_('V5_DAILY_FORM_ID')},
+    {label:'Trainingsfeedback (Formular)',url:formPublishedUrl_('V5_FEEDBACK_FORM_ID')},
+    {label:'Datentracker (Coach)',url:sheetGidLink_(ss,'Datentracker')}
+  ];
+}
+
 function UPDATE_START_LINKS_INTERNAL_(ss) {
   const sh=requireSheet_(ss,'START');
   const props=PropertiesService.getScriptProperties();
-  let web=String(getConfig_(ss,'WebApp_URL')||'').trim();
-  if(!web){try{web=String(ScriptApp.getService().getUrl()||'').trim();}catch(e){web='';}}
-  const base=web?web.replace(/([?&])view=[^&#]*/g,'$1').replace(/[?&]$/,''):'';
-  const route=(view,tab)=>!base?'':base+(base.indexOf('?')>=0?'&':'?')+'view='+view+(tab?'&tab='+tab:'');
-  function formLink(idKey){
-    const id=props.getProperty(idKey);
-    if(!id)return '';
-    try{return FormApp.openById(id).getPublishedUrl()||'';}catch(e){return '';}
-  }
-  function sheetLink(name){const target=ss.getSheetByName(name);return target?ss.getUrl()+'#gid='+target.getSheetId():'';}
+  const base=webAppBase_(ss);
+  const route=(view,tab)=>webAppRoute_(base,view,tab);
+  const formLink=formPublishedUrl_;
+  const sheetLink=(name)=>sheetGidLink_(ss,name);
   const links=[
     ['Training erfassen',base],
     ['Trainingshistorie (Web-App)',route('history')],
