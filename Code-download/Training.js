@@ -493,7 +493,8 @@ function moveSession_(sessionId,week,unit){
      r[mz.Session_ID]=newSessionId;r[mz.Woche]=week;r[mz.Einheit]=unit;
      const pr=targetPlan.find(function(p){return samePlanPosition_({Position:r[mz.Position],Uebung_ID:r[mz.Uebung_ID],Planposition_ID:r[mz.Planposition_ID],Trainingsplan_ID:r[mz.Trainingsplan_ID]},p)&&String(p.Uebung_ID)===String(r[mz.Uebung_ID]);})
             ||targetPlan.find(function(p){return Number(p.Position)===Number(r[mz.Position])&&trainerBacksyncNameKey_(String(p.Uebung))===trainerBacksyncNameKey_(String(r[mz.Uebung]));});
-     r[mz.Record_ID]=pr?satzIdForPlanRow_(newSessionId,pr,Number(r[mz.Satz_Nr])):satzIdForSession_(newSessionId,String(r[mz.Uebung]),Number(r[mz.Satz_Nr]));
+     // Fallback ohne Ziel-Planzeile: synthetische Planzeile aus Uebung+Position -> satzExerciseSegment_ haengt die Position an (kollisionsfrei bei Dup-Uebungen).
+     r[mz.Record_ID]=satzIdForPlanRow_(newSessionId,pr||{Uebung:String(r[mz.Uebung]),Position:Number(r[mz.Position])},Number(r[mz.Satz_Nr]));
      dirty.push(i);
    }
   });
@@ -552,7 +553,7 @@ function getTrainingStateV52(week,planId) {
 }
 function openSessionV52(unit,week,trainerPlanTab,planId){
   planId=planNormalize_(planId);
-  const ss=installedSpreadsheet_(),snap=readSnapshotCached_(ss),access=progressionAccess_(ss,snap,planId); // V8.1: Lese-Cache (Lock-Pfad liest frisch)
+  const ss=installedSpreadsheet_(),snap=readSnapshot_(ss),access=progressionAccess_(ss,snap,planId); // V8.1 Review: Wochen-Sperre (Security) bewusst FRISCH lesen, nicht aus Cache
   const requested=Number(week);
   if(!Number.isInteger(requested)||requested<1)throw new Error('TRAINING_WEEK_INVALID: Bitte eine gueltige Trainingswoche auswaehlen.');
   if(requested>access.unlockedWeek)throw new Error('TRAINING_WEEK_LOCKED: Woche '+requested+' ist noch nicht freigegeben. Bitte zuerst Woche '+access.unlockedWeek+' vollstaendig abschliessen.');

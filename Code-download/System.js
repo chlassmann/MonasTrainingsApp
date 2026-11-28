@@ -212,7 +212,7 @@ function setIndex_(sets) {
  * (withLock_/markReportsDirty_) neu gewuerfelt wird — nach writes ist der Cache sofort ungueltig.
  * Zusaetzlich kurze TTL als Schranke gegen Out-of-Band-Aenderungen direkt im Blatt.
  * Payload wird in Chunks <= 80 KB abgelegt (CacheService-Limit 100 KB pro Key). */
-const SNAP_CACHE_TTL_V8=300,SNAP_CACHE_CHUNK_V8=80*1024;
+const SNAP_CACHE_TTL_V8=300,SNAP_CACHE_CHUNK_V8=64*1024; // 64 KB Zeichen pro Chunk: bleibt auch bei Multibyte-Zeichen unter dem 100-KB-Cache-Limit
 function bumpSnapshotCache_(){
   try{PropertiesService.getScriptProperties().setProperty('V8_SNAP_STAMP',String(Date.now())+'-'+Utilities.getUuid());}catch(e){}
 }
@@ -378,7 +378,6 @@ function GET_APP_MENU_V8(){
 
 function UPDATE_START_LINKS_INTERNAL_(ss) {
   const sh=requireSheet_(ss,'START');
-  const props=PropertiesService.getScriptProperties();
   const base=webAppBase_(ss);
   const route=(view,tab)=>webAppRoute_(base,view,tab);
   const formLink=formPublishedUrl_;

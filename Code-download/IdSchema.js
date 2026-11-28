@@ -111,7 +111,12 @@ function satzIdForSession_(sessionId,uebung,satzNr){
  *  Fallback auf den Uebungsnamen, wenn keine Plan_ID vorhanden ist. */
 function satzExerciseSegment_(planRow){
   const pid=String((planRow&&planRow.Plan_ID)||'').trim();
-  return pid||String((planRow&&planRow.Uebung)||'');
+  if(pid)return pid;
+  // Fallback ohne Plan_ID: Position anhaengen, damit doppelte Uebungen auf verschiedenen
+  // Planzeilen trotzdem getrennte Satz-IDs bekommen (kein silent Overwrite in saveExerciseV51).
+  const pos=Number(planRow&&planRow.Position);
+  const name=String((planRow&&planRow.Uebung)||'')||'X';
+  return name+(Number.isFinite(pos)&&pos>0?'-P'+pos:'');
 }
 
 /** V8.1: Satz-ID direkt aus Session-ID + Planzeile + Satz-Nr. */
