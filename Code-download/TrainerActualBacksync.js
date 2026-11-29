@@ -3,7 +3,11 @@
  * Trainerdatei -> Trainingssaetze (IST-Werte), ohne Layoutaenderung beim Trainer.
  * Die einzige Triggerquelle ist der bestehende HANDLE_TRAINER_PLAN_EDIT_V714.
  * Die Zuordnung ist Woche + Einheit + Position + Planposition_ID + Satznummer.
- * Konflikte werden nicht ueberschrieben und bleiben im sichtbaren Pruefblatt.
+ * V8.2-Policy: Eine in der WebApp ABGESCHLOSSENE Session ist fuehrend und wird
+ * synchronisiert — egal, was vorher dafuer im Trainersheet stand. Trainer-
+ * Abweichungen dazu werden nicht importiert und sperren den Abgleich nicht
+ * (Status APP_FUEHREND im Pruefblatt); der Vorwaertsabgleich ueberschreibt die
+ * Trainerzelle. KONFLIKT (sperrend) bleibt nur fuer echte Datenfehler.
  */
 const TRAINER_ACTUAL_V719=Object.freeze({
   dirty:'V719_TRAINER_ACTUAL_DIRTY', conflicts:'V719_TRAINER_ACTUAL_CONFLICTS',
@@ -254,14 +258,19 @@ function trainerActualSourceRows_(all,plan,setNr){
     String(s.Einheit)===String(plan.Einheit)&&Number(s.Satz_Nr)===setNr&&
     String(s.Uebung_ID)===String(plan.Uebung_ID)&&samePlanPosition_(s,plan));
 }
-/** Pure decision, used by regression tests. */
+/** Pure decision, used by regression tests.
+ *  V8.2-Policy: Ist eine Session ABGESCHLOSSEN, ist die App-Session fuehrend und wird
+ *  synchronisiert — egal, was vorher dafuer im Trainersheet stand. Trainer-Abweichungen
+ *  werden also NICHT in die App importiert und blockieren den Abgleich NICHT; der
+ *  Vorwaertsabgleich ueberschreibt die Trainerzelle. Solche Faelle erscheinen nur als
+ *  Information (Status APP_FUEHREND) im Pruefblatt. Nur echte Datenfehler bleiben KONFLIKT. */
 function trainerActualDecision_(current,newSet,prefix,completed){
   if(current.length>1)return {status:'KONFLIKT',reason:'Mehrere aktive Saetze fuer dieselbe Planposition und Satznummer.'};
-  if(!current.length)return completed?{status:'KONFLIKT',reason:'Session abgeschlossen: neuer Satz nur nach manueller Freigabe.'}:{status:'INSERT'};
+  if(!current.length)return completed?{status:'APP_FUEHREND',reason:'Session abgeschlossen: Trainer-Eintrag wird nicht uebernommen (abgeschlossene App-Session ist fuehrend).'}:{status:'INSERT'};
   const old=current[0];
   if(trainerActualSame_(old,newSet))return {status:'IDENTISCH'};
-  if(completed)return {status:'KONFLIKT',reason:'Session bereits abgeschlossen; Trainer-Korrektur bitte manuell freigeben.'};
-  // Trainerdatei ist immer fuehrend: abweichende Saetze (auch manuell erfasste) werden ueberschrieben.
+  if(completed)return {status:'APP_FUEHREND',reason:'Session abgeschlossen: App-Session ist fuehrend; die Trainerzelle wird beim Vorwaertsabgleich ueberschrieben.'};
+  // Laufende Session: Trainerdatei ist fuehrend — abweichende Saetze werden ueberschrieben.
   return {status:'UPDATE',old:old};
 }
 
@@ -303,11 +312,18 @@ function trainerActualApply_(weeks,automatic,tolerateMissingSheets,planId){
         const active=eligible.filter(s=>String(s.Status)==='IN_BEARBEITUNG');
         const complete=eligible.some(s=>String(s.Status)==='ABGESCHLOSSEN');
         const selected={id:active.length?String(active[active.length-1].Session_ID):'',complete:complete};
-        // V8.0-ID: Session-ID ist komposit (sessionId_). Existiert der Slot bereits (z. B. ABGESCHLOSSEN),
-        // darf keine zweite Zeile mit derselben ID entstehen -> als abgeschlossen behandeln.
+        // V8.2-Fix: Der Slot selbst ist das Importziel. Existiert eine Session mit der
+        // kompositen Slot-ID, wird sie als Ziel verwendet (keine zweite Zeile mit derselben
+        // ID) — aber "complete" bleibt am Status der Zeilen orientiert. Vor V8.2 wurde
+        // jeder belegte Slot pauschal als abgeschlossen behandelt, wodurch der Rueckabgleich
+        // selbst bei IN_BEARBEITUNG-Sessions keine Trainerwerte mehr uebernehmen konnte
+        // (Trainerdatei-fuehrend war faktisch tot) und jede Uebernahme nur Konflikte erzeugte.
         let compositeId='';
         try{compositeId=sessionId_(planCodeOf_(source,planId),week,unit);}catch(e){compositeId='';}
-        if(compositeId&&eligible.some(function(s){return String(s.Session_ID)===compositeId;})){selected.id='';selected.complete=true;}
+        if(compositeId){
+          const hit=eligible.find(function(s){return String(s.Session_ID)===compositeId;});
+          if(hit)selected.id=compositeId;
+        }
         sessionCache.set(key,selected);return selected;
       };
       checkWeeks.forEach(function(week){
@@ -330,9 +346,33 @@ function trainerActualApply_(weeks,automatic,tolerateMissingSheets,planId){
             const row={ref:ref,planId:planId,week:week,unit:unit,position:pos,exercise:String(plan.Uebung),setNr:item.setNr,weight:item.weight,
               reps:item.reps,sheet:entry.sheet,row:item.trainerRow};
             const current=trainerActualSourceRows_(all,plan,item.setNr);
-            const decision=trainerActualDecision_(current,item,ref,session.complete);
+            /* V8.2: Mehrere aktive App-Saetze fuer dieselbe Planposition + Satznummer sind ein
+               Datenfehler und duerfen den Abgleich nicht sperren. Der neueste Satz gewinnt
+               (App-Session ist fuehrend), aeltere Duplikate werden deaktiviert. */
+            let activeSets=current;
+            if(activeSets.length>1){
+              activeSets=activeSets.slice().sort(function(a,b){return new Date(b.Datum).getTime()-new Date(a.Datum).getTime();});
+              const keep=activeSets[0];
+              activeSets.slice(1).forEach(function(dup){
+                try{trainerConflictDeactivate_(source,String(dup.Record_ID),'DUPLIKAT_BEREINIGT');}
+                catch(error){Logger.log('V8.2 Duplikatbereinigung fehlgeschlagen: '+String(error));}
+                dup.Aktiv=false;
+                checks.push({ref:ref,planId:planId,week:week,unit:unit,position:pos,exercise:String(plan.Uebung),setNr:item.setNr,
+                  weight:null,reps:null,status:'DUPLIKAT_BEREINIGT',reason:'Mehrere aktive Saetze: neuester Satz behalten, aeltere deaktiviert (V8.2).',
+                  sheet:entry.sheet,row:item.trainerRow});
+              });
+              summary.dupes=(summary.dupes||0)+activeSets.length-1;
+              activeSets=[keep];
+            }
+            const decision=trainerActualDecision_(activeSets,item,ref,session.complete);
             if(decision.status==='KONFLIKT'){
               row.status='KONFLIKT';row.reason=decision.reason;summary.conflicts++;weekConflicts++;checks.push(row);return;
+            }
+            /* V8.2-Policy: abgeschlossene App-Session ist fuehrend — Trainer-Abweichung
+               wird nicht importiert und sperrt die Woche nicht (nur Information). */
+            if(decision.status==='APP_FUEHREND'){
+              row.status='APP_FUEHREND';row.reason=decision.reason;
+              summary.appLeading=(summary.appLeading||0)+1;checks.push(row);return;
             }
             if(decision.status==='IDENTISCH'){
               row.status='IDENTISCH';checks.push(row);summary.identical++;return;
@@ -501,10 +541,10 @@ function CHECK_TRAINER_ISTWERTE_V719(){
 /** Before writing back into the coach's file, protect manually entered sets.
  * A prior baseline distinguishes a legitimate app update from a changed coach file.
  * On first run, an unverified difference is imported/reviewed first. */
-function trainerActualForwardSafe_(trainer,sh,plans,sets,week,planId){
+function trainerActualForwardSafe_(trainer,sh,plans,sets,week,planId,override){
   planId=planNormalize_(planId);
   const props=PropertiesService.getScriptProperties();
-  if(trainerActualBlockedWeeks_(planId).includes(week))return {safe:false,reason:'Offene oder ausstehende Trainer-Istwerte.'};
+  if(trainerActualBlockedWeeks_(planId).includes(week)&&override!==true)return {safe:false,reason:'Offene oder ausstehende Trainer-Istwerte.'};
   const entries=trainerActualReadWeek_(null,trainer,plans,week,planId);
   if(entries.some(e=>!!e.error)){
     trainerActualStoreDirty_([week],planId);
@@ -513,9 +553,16 @@ function trainerActualForwardSafe_(trainer,sh,plans,sets,week,planId){
   }
   const old=props.getProperty(planScopedKey_(TRAINER_ACTUAL_V719.baseline+week,planId)),now=trainerActualReadHash_(entries);
   if(old){
-    if(old!==now){trainerActualStoreDirty_([week],planId);return {safe:false,reason:'Trainer-Istwerte wurden seit dem letzten Abgleich geaendert.'};}
+    if(old!==now){
+      /* V8.2: Konflikt-Override uebersteuert auch eine veraenderte Baseline — der
+         Aufrufer (syncConflictOverridePlan_) liest die Istwerte VOR dem Sync erneut
+         ein, sodass unimportierte Traineraenderungen vorher in die App gelangen. */
+      if(override===true)return {safe:true,override:'BASELINE_CHANGED'};
+      trainerActualStoreDirty_([week],planId);return {safe:false,reason:'Trainer-Istwerte wurden seit dem letzten Abgleich geaendert.'};
+    }
     return {safe:true};
   }
+  if(override===true)return {safe:true,override:'NO_BASELINE'};
   for(const entry of entries){
     for(const item of entry.sets){
       const active=trainerActualSourceRows_(sets,entry.plan,item.setNr);
@@ -526,4 +573,191 @@ function trainerActualForwardSafe_(trainer,sh,plans,sets,week,planId){
     }
   }
   return {safe:true};
+}
+
+// =================== V8.2: Konflikt-Verwaltung (Pop-up + Trotzdem-Sync) ===================
+
+/** Offene Konfliktzeilen (Status KONFLIKT) eines Plans aus dem Pruefblatt.
+ *  Liefert die Konflikt-Daten fuer Anzeige und Takeover. */
+function trainerActualOpenConflicts_(ss,planId){
+  planId=planNormalize_(planId);
+  const rows=[];
+  const sh=ss.getSheetByName(TRAINER_ACTUAL_V719.reviewSheet);
+  if(!sh||sh.getLastRow()<2)return {rows:rows};
+  const map=headerMap_(headers_(sh));
+  const planCol=map.Plan_ID!==undefined?map.Plan_ID:(map.Trainingsplan_ID!==undefined?map.Trainingsplan_ID:map.Status+1);
+  const width=Math.max(sh.getLastColumn(),TRAINER_ACTUAL_V719.reviewHeaders.length);
+  sh.getRange(2,1,sh.getLastRow()-1,width).getValues().forEach(function(r){
+    if(String(r[map.Status])!=='KONFLIKT')return;
+    if(planNormalize_(r[planCol])!==planId)return;
+    const weight=r[map.Gewicht_Trainer_kg];
+    rows.push({week:Number(r[map.Woche]),unit:String(r[map.Einheit]),position:Number(r[map.Position]),
+      exercise:String(r[map.Uebung]||''),setNr:Number(r[map.Satz_Nr]),
+      weight:weight===''||weight==null?null:v5Number_(weight),reps:v5Number_(r[map.Wdh_Trainer]),
+      reason:String(r[map.Grund]||''),checkedAt:r[map.Geprueft_am]||null,
+      sheet:String(r[map.Trainerblatt]||''),trainerRow:r[map.Trainer_Zeile]||''});
+  });
+  return {rows:rows};
+}
+
+/** V8.2: Offene Konflikte + Sync-Status fuer die Web-App (Konflikt-Pop-up).
+ *  Schneller Pfad: ohne Konflikt-Map-Eintraege wird das Pruefblatt nicht gelesen. */
+function GET_SYNC_CONFLICTS_V81(){
+  const ss=installedSpreadsheet_(),props=PropertiesService.getScriptProperties();
+  const conflictMap=trainerActualConflictMap_();
+  const perPlan=plans_(ss).map(function(planRow){
+    const planId=planNormalize_(planRow.Trainingsplan_ID);
+    const hasConflicts=Object.keys(conflictMap).some(function(k){
+      const parts=String(k).split('|');
+      return parts.length>1?planNormalize_(parts[0])===planId:planIsMain_(planId);
+    });
+    const blocked=trainerActualBlockedWeeks_(planId);
+    if(!hasConflicts&&!blocked.length)return null;
+    const open=hasConflicts?trainerActualOpenConflicts_(ss,planId):{rows:[]};
+    return {planId:planId,code:String(planRow.Code||planId),conflictCount:open.rows.length,
+      blockedWeeks:blocked,conflicts:open.rows.slice(0,50)};
+  }).filter(Boolean);
+  return {syncPending:!!props.getProperty('V713_SYNC_DIRTY'),lastError:props.getProperty('V713_LAST_ERROR')||'',perPlan:perPlan};
+}
+
+function trainerConflictSetRow_(setSheet,recordId,col){
+  const heads=headers_(setSheet),n=setSheet.getLastRow();
+  const rows=n>1?setSheet.getRange(2,1,n-1,heads.length).getValues():[];
+  for(let i=0;i<rows.length;i++)if(String(rows[i][col.Record_ID])===String(recordId))return i+2;
+  return 0;
+}
+
+function trainerConflictDeactivate_(ss,recordId,flag){
+  const setSheet=requireSheet_(ss,'Trainingssaetze'),col=headerMap_(headers_(setSheet));
+  const at=trainerConflictSetRow_(setSheet,recordId,col);
+  if(!at)throw new Error('Satz nicht gefunden: '+recordId);
+  const oldFlags=String(setSheet.getRange(at,col.Qualitaetsflags+1).getValue()||'');
+  setSheet.getRange(at,col.Aktiv+1).setValue(false);
+  setSheet.getRange(at,col.Qualitaetsflags+1).setValue((oldFlags?oldFlags+' | ':'')+flag);
+}
+
+/** V8.2-Policy: Abgeschlossene WebApp-Sessions sind fuehrend und werden synchronisiert —
+ *  egal, was vorher dafuer im Trainersheet stand. Deshalb werden Trainer-Werte hier NICHT
+ *  mehr in die App uebernommen. Der Resolve bereinigt nur echte Datenfehler: stehen fuer
+ *  dieselbe Planposition + Satznummer mehrere aktive App-Saetze (Duplikat aus Alt-Importen),
+ *  bleibt der neueste aktiv, die uebrigen werden deaktiviert. Abweichungen zwischen Trainer-
+ *  datei und abgeschlossener App-Session stellt der anschliessende Istwert-Abgleich als
+ *  nicht sperrende APP_FUEHREND-Information ins Pruefblatt; der Vorwaertsabgleich
+ *  ueberschreibt die Trainerzellen mit den App-Werten. */
+function trainerConflictTakeover_(ss,planId,conflicts){
+  const setSheet=requireSheet_(ss,'Trainingssaetze');
+  const all=originalSyncIndex_(setSheet);
+  const plannedNow=originalSyncIndex_(requireSheet_(ss,'Trainingsplan_Coach'));
+  const out={deduped:0,appWins:0,unresolved:[]};
+  conflicts.forEach(function(c){
+    const plan=plannedNow.filter(function(p){return planNormalize_(p.Trainingsplan_ID)===planId&&
+      Number(p.Woche)===Number(c.week)&&String(p.Einheit)===String(c.unit)&&
+      Number(p.Position)===Number(c.position)&&originalSyncActive_(p.Aktiv);})[0];
+    if(!plan){out.unresolved.push('Planzeile fehlt: W'+c.week+' '+c.unit+' P'+c.position);return;}
+    let current=all.filter(function(s){return originalSyncActive_(s.Aktiv)&&Number(s.Woche)===Number(plan.Woche)&&
+      String(s.Einheit)===String(plan.Einheit)&&Number(s.Satz_Nr)===Number(c.setNr)&&
+      String(s.Uebung_ID)===String(plan.Uebung_ID)&&samePlanPosition_(s,plan);});
+    if(current.length>1){
+      current.sort(function(a,b){return new Date(b.Datum).getTime()-new Date(a.Datum).getTime();});
+      current.slice(1).forEach(function(old){
+        trainerConflictDeactivate_(ss,String(old.Record_ID),'DUPLIKAT_BEREINIGT');
+        old.Aktiv=false;out.deduped++;
+      });
+    }
+    /* Keine Datenuebernahme: bei abgeschlossener Session gewinnt die App (V8.2-Policy),
+       bei laufender Session uebernimmt der anschliessende Istwert-Abgleich (trainerActualApply_). */
+  });
+  return out;
+}
+
+/** V8.2: Vorwaertsabgleich eines Plans trotz offener Istwert-Konflikte
+ *  (Nutzerentscheid "Trotzdem synchronisieren"). Reihenfolge:
+ *  1) Istwert-Import der blockierten Wochen (sichert unimportierte Traineraenderungen
+ *     VOR dem Ueberschreiben in die App),
+ *  2) Vorwaertsabgleich mit Override (Konflikt-Map + Baseline-Sperre ausgesetzt),
+ *  3) erneuter Istwert-Abgleich (Refresh von Pruefblatt, Baselines und Konflikt-Map);
+ *  dadurch erledigen sich Konflikte, die der Sync selbst aufgeloest hat. */
+function syncConflictOverridePlan_(planId){
+  planId=planNormalize_(planId);
+  const props=PropertiesService.getScriptProperties();
+  const weeks=trainerActualBlockedWeeks_(planId);
+  let preImport=null;
+  if(weeks.length){
+    try{preImport=trainerActualApply_(weeks,false,true,planId);}
+    catch(error){preImport={error:String(error&&error.message||error)};}
+  }
+  let sync=null;
+  try{sync=originalSyncExecutePlan_(false,false,planId,true);}
+  catch(error){sync={ok:false,message:String(error&&error.message||error)};}
+  const out={planId:planId,weeks:weeks,preImport:preImport,
+    sync:sync&&sync.message?{ok:!!sync.ok,message:sync.message,blockedWeeks:(sync.details&&sync.details.blockedWeeks)||[]}:sync};
+  if(weeks.length){
+    try{out.refresh=trainerActualApply_(weeks,false,true,planId);}
+    catch(error){out.refresh={error:String(error&&error.message||error)};}
+    const dirtyKey=planScopedKey_(TRAINER_ACTUAL_V719.dirty,planId);
+    const remainingDirty=trainerActualReadDirty_(planId).filter(function(w){return weeks.indexOf(w)<0;});
+    if(remainingDirty.length)trainerActualStoreDirty_(remainingDirty,planId);
+    else props.deleteProperty(dirtyKey);
+  }
+  out.remainingBlocked=trainerActualBlockedWeeks_(planId);
+  return out;
+}
+
+/** V8.2 (Web-App/Button + Menue): Trotzdem synchronisieren. */
+function SYNC_CONFLICT_OVERRIDE_V81(){
+  return {results:plans_(installedSpreadsheet_()).map(function(planRow){
+    const planId=planNormalize_(planRow.Trainingsplan_ID);
+    return trainerActualBlockedWeeks_(planId).length?syncConflictOverridePlan_(planId):null;
+  }).filter(Boolean)};
+}
+
+/** V8.2: Konflikte loesen und Sync entlassen. Pro Plan mit offenen Konflikten:
+ *  Takeover -> Trotzdem-Sync -> Istwert-Refresh; danach Berichte + Ereignis-Verarbeitung. */
+function RESOLVE_SYNC_CONFLICTS_V81(){
+  const ss=installedSpreadsheet_();
+  const results=[];
+  plans_(ss).forEach(function(planRow){
+    const planId=planNormalize_(planRow.Trainingsplan_ID);
+    const open=trainerActualOpenConflicts_(ss,planId);
+    const blocked=trainerActualBlockedWeeks_(planId);
+    if(!open.rows.length&&!blocked.length)return;
+    const entry={planId:planId,code:String(planRow.Code||planId),conflicts:open.rows.length,blockedWeeks:blocked};
+    if(open.rows.length){
+      entry.takeover=withLock_(function(){return trainerConflictTakeover_(ss,planId,open.rows);});
+      if((entry.takeover.deduped||0)>0)markReportsDirty_(true);
+    }
+    entry.override=syncConflictOverridePlan_(planId);
+    results.push(entry);
+  });
+  let reports=null;
+  try{reports=PROCESS_PENDING_REPORTS_V54();}catch(error){reports={status:'ERROR',error:String(error&&error.message||error)};}
+  try{scheduleOneShotUpdate_();}catch(e){Logger.log('V8.2 Resolve: Planung fehlgeschlagen: '+String(e));}
+  const ok=!results.some(function(x){return (x.override&&x.override.remainingBlocked||[]).length;});
+  Logger.log(JSON.stringify({event:'RESOLVE_SYNC_CONFLICTS_V81',ok:ok,results:results,reports:reports}));
+  return {ok:ok,results:results,reports:reports};
+}
+
+function RESOLVE_SYNC_CONFLICTS_UI_V81(){
+  requireMenuContext_();
+  const r=RESOLVE_SYNC_CONFLICTS_V81();
+  const lines=(r.results||[]).map(function(x){
+    const t=x.takeover||{};
+    return (x.code||x.planId)+': Konflikte '+x.conflicts+' | Duplikate bereinigt '+(t.deduped||0)+
+      (t.unresolved&&t.unresolved.length?(' | unklar: '+t.unresolved.join('; ')):'')+
+      ' | noch blockiert: '+((x.override&&x.override.remainingBlocked||[]).join(', ')||'keine');
+  });
+  SpreadsheetApp.getUi().alert('Konflikte loesen',
+    (lines.length?lines.join('\n'):'Keine offenen Konflikte.')+
+    (r.ok?'\n\nAbgeschlossene App-Sessions sind fuehrend und werden synchronisiert; Abweichungen aus der Trainerdatei stehen als APP_FUEHREND-Information im Pruefblatt und sperren nicht mehr.':'\n\nEs bleiben blockierte Wochen. Bitte Pruefblatt und Meldungen ansehen.'),
+    SpreadsheetApp.getUi().ButtonSet.OK);
+  return r;
+}
+
+function SYNC_CONFLICT_OVERRIDE_UI_V81(){
+  requireMenuContext_();
+  const r=SYNC_CONFLICT_OVERRIDE_V81();
+  SpreadsheetApp.getUi().alert('Trotzdem synchronisieren',
+    (r.results||[]).map(function(x){return (x.code||x.planId)+': '+(x.sync&&x.sync.message||'')+((x.remainingBlocked||[]).length?' - noch blockiert: '+x.remainingBlocked.join(', '):' - keine Blockade mehr.');}).join('\n')||'Keine blockierten Plaene.',
+    SpreadsheetApp.getUi().ButtonSet.OK);
+  return r;
 }

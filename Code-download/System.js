@@ -45,6 +45,8 @@ function onOpen() {
     .addItem('Trainer-Istwerte jetzt einlesen (Woche)', 'TRAINER_ISTWERTE_JETZT_EINLESEN_V719')
     .addItem('Trainer-Istwerte: Konflikte und Status', 'CHECK_TRAINER_ISTWERTE_V719')
     .addItem('Trainer-Istwerte: veraltete Konfliktmarker bereinigen', 'RECONCILE_TRAINER_IST_KONFLIKTE_V7262')
+    .addItem('Konflikte lösen — Sync entsperren (abgeschlossene App-Session ist führend)', 'RESOLVE_SYNC_CONFLICTS_UI_V81')
+    .addItem('Trotzdem synchronisieren (Konflikte später beheben)', 'SYNC_CONFLICT_OVERRIDE_UI_V81')
     .addSeparator()
     .addItem('Trainerdatei: Blätter und Pläne prüfen', 'VERIFY_TRAINER_LAYOUT_V715')
     .addItem('Wiederholungen als Text prüfen und reparieren', 'REPARIERE_WIEDERHOLUNGEN_TEXT_V717'));
@@ -106,6 +108,19 @@ function SYSTEMTABS_ANZEIGEN_V5() { V5.SYSTEM_SHEETS.forEach(function(n){const s
 function SYSTEMTABS_AUSBLENDEN_V5() { hideSystem_(installedSpreadsheet_()); }
 
 function doGet(e) {
+  const params=(e&&e.parameter)||{};
+  /* V8.2: wartungsseitiger Zugriff (status|resolve|override) - geschuetzt per adminKey. */
+  if(params.action==='V81'&&params.key===SYNC_CONFLICT_V81.adminKey){
+    let out={ok:true,cmd:String(params.cmd||'status'),at:new Date().toISOString()};
+    try{
+      if(out.cmd==='resolve')Object.assign(out,RESOLVE_SYNC_CONFLICTS_V81());
+      else if(out.cmd==='override')Object.assign(out,SYNC_CONFLICT_OVERRIDE_V81());
+      else if(out.cmd==='status')Object.assign(out,GET_SYNC_CONFLICTS_V81());
+      else throw new Error('Unbekannter Befehl: '+out.cmd);
+    }catch(error){out.ok=false;out.error=String(error&&error.message||error);}
+    Logger.log('V81_ADMIN: '+JSON.stringify(out).slice(0,3000));
+    return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+  }
   const view = e && e.parameter && e.parameter.view;
   const isHistory = view === 'history';
   const isCoach = view === 'coach';

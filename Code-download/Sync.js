@@ -570,7 +570,7 @@ function originalSyncExecute_(automatic,force){
   return out;
 }
 
-function originalSyncExecutePlan_(automatic,force,planId){
+function originalSyncExecutePlan_(automatic,force,planId,override){
   planId=planNormalize_(planId);
   const properties=PropertiesService.getScriptProperties(),id=trainerFileId_(properties);
   if(automatic&&properties.getProperty('SYNC_V79_ACTIVATED')!=='true')return {skipped:true,reason:'Trainerformat noch nicht manuell aktiviert.'};
@@ -666,7 +666,9 @@ function originalSyncExecutePlan_(automatic,force,planId){
           }
         }
         if(!result.created){
-          const actualSafety=trainerActualForwardSafe_(target,result.sheet,plan,sets,week,planId);
+          if(override===true&&trainerActualBlockedWeeks_(planId).includes(week))
+            warn.push('W'+week+': Konflikt-Override (V8.2): Vorwaertsabgleich trotz offener Trainer-Istwert-Konflikte ausgefuehrt.');
+          const actualSafety=trainerActualForwardSafe_(target,result.sheet,plan,sets,week,planId,override===true);
           if(!actualSafety.safe){
             warn.push('W'+week+': '+actualSafety.reason+' Vorwaertsabgleich gesperrt.');
             conflicted.push(week);continue;

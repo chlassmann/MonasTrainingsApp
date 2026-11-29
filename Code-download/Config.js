@@ -64,3 +64,7 @@ const CHECKIN_ARCHIVE_HEADERS_V711=Object.freeze([
 
 /** V7.20.1: Freitextspalten, die nie als Formel interpretiert werden duerfen. */
 const TEXT_FIELDS_V7201=Object.freeze(['Notiz','Notizen','Bewertung','Feedback','Technik','Plan_Notiz','Muskelgruppe','Uebung','Einheitsname','Cardio_Typ','Ernaehrungsaenderung','Ziel','Coach_Notizen']);
+
+/** V8.2: Konflikt-Verwaltung fuer Trainer-Istwerte (Pop-up + Trotzdem-Sync).
+ * adminKey schuetzt den doGet-Wartungszugriff (status|resolve|override). */
+const SYNC_CONFLICT_V81=Object.freeze({adminKey:'bc31fe11-2551-46f7-a470-affe93dd6168'});
