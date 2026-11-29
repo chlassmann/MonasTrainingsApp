@@ -587,6 +587,7 @@ function originalSyncExecutePlan_(automatic,force,planId,override){
     repsTextEnsureSourceOnce_(source);
     const planAll=originalSyncIndex_(requireSheet_(source,'Trainingsplan_Coach'));
     const setsAll=originalSyncIndex_(requireSheet_(source,'Trainingssaetze'));
+    const sessionsAll=originalSyncIndex_(requireSheet_(source,'Trainingssessions'));
     const plan=planAll.filter(function(p){return planNormalize_(p.Trainingsplan_ID)===planId;});
     const sets=setsAll.filter(function(p){return planNormalize_(p.Trainingsplan_ID)===planId;});
     const weekly=new Set(plan.map(p=>Number(p.Woche)).concat(sets.map(s=>Number(s.Woche))).filter(w=>Number.isInteger(w)&&w>0));
@@ -669,9 +670,18 @@ function originalSyncExecutePlan_(automatic,force,planId,override){
           if(override===true&&trainerActualBlockedWeeks_(planId).includes(week))
             warn.push('W'+week+': Konflikt-Override (V8.2): Vorwaertsabgleich trotz offener Trainer-Istwert-Konflikte ausgefuehrt.');
           const actualSafety=trainerActualForwardSafe_(target,result.sheet,plan,sets,week,planId,override===true);
+          if(actualSafety.note)warn.push('W'+week+': '+actualSafety.note);
           if(!actualSafety.safe){
-            warn.push('W'+week+': '+actualSafety.reason+' Vorwaertsabgleich gesperrt.');
-            conflicted.push(week);continue;
+            /* V8.2-Policy: Eine in der WebApp abgeschlossene Session ist in jedem Fall
+               fuehrend — Sperrgruende dieser Woche werden ignoriert, der Abgleich laeuft. */
+            const hasCompleted=sessionsAll.some(function(s){return planNormalize_(s.Trainingsplan_ID)===planId&&
+              Number(s.Woche)===week&&String(s.Status)==='ABGESCHLOSSEN';});
+            if(hasCompleted){
+              warn.push('W'+week+': '+actualSafety.reason+' Woche enthaelt abgeschlossene App-Sessions (fuehrend) — Sperre ignoriert.');
+            }else{
+              warn.push('W'+week+': '+actualSafety.reason+' Vorwaertsabgleich gesperrt.');
+              conflicted.push(week);continue;
+            }
           }
         }
         safeWeeks.push(week);

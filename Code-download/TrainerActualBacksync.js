@@ -334,11 +334,18 @@ function trainerActualApply_(weeks,automatic,tolerateMissingSheets,planId){
           const planUnchanged=currentPlan.length===1&&String(currentPlan[0].Plan_ID)===String(plan.Plan_ID)&&
             String(currentPlan[0].Planposition_ID||'')===String(plan.Planposition_ID||'')&&
             trainerBacksyncNameKey_(currentPlan[0].Uebung)===trainerBacksyncNameKey_(plan.Uebung);
-          const invalid=entry.error||(!planUnchanged?'Trainingsplan wurde waehrend des Imports geaendert.':'');
-          if(invalid){
+          if(!planUnchanged){
             const ref=trainerActualSourcePrefix_(targetId,week,unit,pos,0,plan.Planposition_ID);
-            checks.push({ref:ref,planId:planId,week:week,unit:unit,position:pos,exercise:String(plan.Uebung),setNr:0,weight:null,reps:null,status:'KONFLIKT',reason:invalid,sheet:entry.sheet||'',row:entry.row||''});
+            checks.push({ref:ref,planId:planId,week:week,unit:unit,position:pos,exercise:String(plan.Uebung),setNr:0,weight:null,reps:null,status:'KONFLIKT',reason:'Trainingsplan wurde waehrend des Imports geaendert.',sheet:entry.sheet||'',row:entry.row||''});
             summary.invalid++;weekConflicts++;return;
+          }
+          /* V8.2-Policy: Zuordnungsprobleme (umbenannte Uebung, ungueltige Zellinhalte)
+             sperren den Abgleich NICHT — sie werden im Pruefblatt vermerkt; betroffene
+             Trainerzeilen ueberspringt der Vorwaertsabgleich einzeln. */
+          if(entry.error){
+            const ref=trainerActualSourcePrefix_(targetId,week,unit,pos,0,plan.Planposition_ID);
+            checks.push({ref:ref,planId:planId,week:week,unit:unit,position:pos,exercise:String(plan.Uebung),setNr:0,weight:null,reps:null,status:'ZUORDNUNG_UNKLAR',reason:entry.error,sheet:entry.sheet||'',row:entry.row||''});
+            summary.unklar=(summary.unklar||0)+1;return;
           }
           const session=stableSession(week,unit);
           entry.sets.forEach(function(item){
@@ -409,20 +416,25 @@ function trainerActualApply_(weeks,automatic,tolerateMissingSheets,planId){
             }else {newRows.push(newRow);all.push(newRow);row.status='UEBERNOMMEN';summary.inserted++;}
             checks.push(row);
           });
-          const seenNumbers=new Set(entry.sets.map(s=>s.setNr));
-          const removed=all.filter(s=>originalSyncActive_(s.Aktiv)&&Number(s.Woche)===week&&
-            String(s.Einheit)===unit&&String(s.Uebung_ID)===String(plan.Uebung_ID)&&
-            samePlanPosition_(s,plan)&&String(s.Quelle)===TRAINER_ACTUAL_V719.source&&
-            !seenNumbers.has(Number(s.Satz_Nr)));
-          removed.forEach(function(s){
-            const n=Number(s.Satz_Nr),ref=trainerActualSourcePrefix_(targetId,week,unit,pos,n,plan.Planposition_ID);
-            // Trainerdatei ist fuehrend: im Trainer geleerte Saetze werden automatisch deaktiviert.
-            toRemove.push(String(s.Record_ID));s.Aktiv=false;
-            checks.push({ref:ref,planId:planId,week:week,unit:unit,position:pos,exercise:String(plan.Uebung),
-              setNr:n,weight:null,reps:null,status:'GELOESCHT',reason:'Trainer-WDH geleert: Satz automatisch deaktiviert (Trainerdatei fuehrend).',
-              sheet:entry.sheet,row:entry.row});
-            summary.removed=(summary.removed||0)+1;
-          });
+          /* V8.2-Policy: Bei ABGESCHLOSSENEN App-Sessions bleiben geleerte Trainerzellen
+             ohne Wirkung — die App-Saetze bleiben aktiv und werden beim Vorwaertsabgleich
+             zurueckgeschrieben. Nur bei laufenden Sessions ist die Trainerdatei fuehrend. */
+          if(!session.complete){
+            const seenNumbers=new Set(entry.sets.map(s=>s.setNr));
+            const removed=all.filter(s=>originalSyncActive_(s.Aktiv)&&Number(s.Woche)===week&&
+              String(s.Einheit)===unit&&String(s.Uebung_ID)===String(plan.Uebung_ID)&&
+              samePlanPosition_(s,plan)&&String(s.Quelle)===TRAINER_ACTUAL_V719.source&&
+              !seenNumbers.has(Number(s.Satz_Nr)));
+            removed.forEach(function(s){
+              const n=Number(s.Satz_Nr),ref=trainerActualSourcePrefix_(targetId,week,unit,pos,n,plan.Planposition_ID);
+              // Trainerdatei ist bei laufenden Sessions fuehrend: geleerte Saetze werden deaktiviert.
+              toRemove.push(String(s.Record_ID));s.Aktiv=false;
+              checks.push({ref:ref,planId:planId,week:week,unit:unit,position:pos,exercise:String(plan.Uebung),
+                setNr:n,weight:null,reps:null,status:'GELOESCHT',reason:'Trainer-WDH geleert: Satz automatisch deaktiviert (Trainerdatei fuehrend).',
+                sheet:entry.sheet,row:entry.row});
+              summary.removed=(summary.removed||0)+1;
+            });
+          }
         });
         if(weekConflicts){errors.push({week:week,count:weekConflicts});}
       });
@@ -547,9 +559,12 @@ function trainerActualForwardSafe_(trainer,sh,plans,sets,week,planId,override){
   if(trainerActualBlockedWeeks_(planId).includes(week)&&override!==true)return {safe:false,reason:'Offene oder ausstehende Trainer-Istwerte.'};
   const entries=trainerActualReadWeek_(null,trainer,plans,week,planId);
   if(entries.some(e=>!!e.error)){
+    /* V8.2-Policy: Zuordnungsprobleme sperren den Vorwaertsabgleich nicht — betroffene
+       Trainerzeilen werden beim Schreiben einzeln uebersprungen bzw. durch die App-Planwerte
+       korrigiert. Der Rueckabgleich wird zur Pruefung vorgemerkt (ZUORDNUNG_UNKLAR). */
     trainerActualStoreDirty_([week],planId);
     const detail=[...new Set(entries.filter(e=>!!e.error).map(function(e){return String(e.plan.Einheit)+' P'+Number(e.plan.Position)+': '+String(e.error);}))].slice(0,5).join(' | ');
-    return {safe:false,reason:'Uebungszuordnung oder Trainer-Istwerte unklar. Zuerst Rueckabgleich. ['+detail+']'};
+    return {safe:true,note:'Uebungszuordnung unklar, Rueckabgleich vorgemerkt; betroffene Zeilen werden uebersprungen. ['+detail+']'};
   }
   const old=props.getProperty(planScopedKey_(TRAINER_ACTUAL_V719.baseline+week,planId)),now=trainerActualReadHash_(entries);
   if(old){
