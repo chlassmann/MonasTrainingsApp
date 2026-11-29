@@ -367,7 +367,7 @@ function sheetGidLink_(ss,name){
   return target?ss.getUrl()+'#gid='+target.getSheetId():'';
 }
 /** V8.1 Burger-Menue der Web-App: die Web-App-Funktionen wie auf dem START-Tab.
- *  Web-App-Routen als absolute URLs ueber webAppBase_ (bevorzugt V5.WEBAPP_EXEC_URL = deployed exec-URL).
+ *  Web-App-Routen als absolute URLs ueber webAppBase_ (bevorzugt exec-URL der aktiven Bereitstellung via ScriptApp.getService().getUrl()).
  *  NICHT clientseitig gegen location aufloesen: die App laeuft im googleusercontent-userCodeAppPanel-iframe,
  *  dort ist location.href die iframe-URL, nicht die exec-URL. */
 function GET_APP_MENU_V8(){
@@ -379,7 +379,14 @@ function GET_APP_MENU_V8(){
     {label:'Coach-Verwaltung (Web-App)',url:webAppRoute_(base,'coach')},
     {label:'Tages-Check-in (Formular)',url:formPublishedUrl_('V5_DAILY_FORM_ID')},
     {label:'Trainingsfeedback (Formular)',url:formPublishedUrl_('V5_FEEDBACK_FORM_ID')},
-    {label:'Datentracker (Coach)',url:sheetGidLink_(ss,'Datentracker')}
+    {label:'Körperdateneingabe / Datentracker (Sheets)',url:sheetGidLink_(ss,'Datentracker')},
+    {label:'Dashboard / Datenvisualisierung (Sheets)',url:sheetGidLink_(ss,'Datenvisualisierung')},
+    {label:'Einstellungen / Konfiguration (Sheets)',url:sheetGidLink_(ss,'Konfiguration')},
+    {label:'Wochenreport (Sheets)',url:sheetGidLink_(ss,'Wochenreport')},
+    {label:'Trainingsplan bearbeiten (Sheets)',url:sheetGidLink_(ss,'Trainingsplan_Coach')},
+    {label:'Ernährungsziele (Sheets)',url:sheetGidLink_(ss,'Zielvorgaben')},
+    {label:'Trainingshistorie (Sheets)',url:sheetGidLink_(ss,'Trainingshistorie')},
+    {label:'Systemtest (Sheets)',url:sheetGidLink_(ss,'QA_Systemtest')}
   ];
 }
 
