@@ -354,21 +354,28 @@ function trainerActualApply_(weeks,automatic,tolerateMissingSheets,planId){
               reps:item.reps,sheet:entry.sheet,row:item.trainerRow};
             const current=trainerActualSourceRows_(all,plan,item.setNr);
             /* V8.2: Mehrere aktive App-Saetze fuer dieselbe Planposition + Satznummer sind ein
-               Datenfehler und duerfen den Abgleich nicht sperren. Der neueste Satz gewinnt
-               (App-Session ist fuehrend), aeltere Duplikate werden deaktiviert. */
+               Datenfehler und duerfen den Abgleich nicht sperren. Bevorzugt bleibt der Satz
+               der Slot-Session (V8.2-Policy: abgeschlossene App-Session ist in jedem Fall
+               fuehrend), dann der App-Satz, dann der neueste — Rest wird deaktiviert. */
             let activeSets=current;
             if(activeSets.length>1){
-              activeSets=activeSets.slice().sort(function(a,b){return new Date(b.Datum).getTime()-new Date(a.Datum).getTime();});
-              const keep=activeSets[0];
-              activeSets.slice(1).forEach(function(dup){
+              const slotId=String(session.id||'');
+              const rank=function(s){
+                const d=new Date(s.Datum).getTime();
+                return (slotId&&String(s.Session_ID||'')===slotId?2e13:0)+
+                  (String(s.Quelle)!==TRAINER_ACTUAL_V719.source?1e12:0)+(isFinite(d)?d:0);
+              };
+              const sorted=activeSets.slice().sort(function(a,b){return rank(b)-rank(a);});
+              const keep=sorted[0];
+              sorted.slice(1).forEach(function(dup){
                 try{trainerConflictDeactivate_(source,String(dup.Record_ID),'DUPLIKAT_BEREINIGT');}
                 catch(error){Logger.log('V8.2 Duplikatbereinigung fehlgeschlagen: '+String(error));}
                 dup.Aktiv=false;
-                checks.push({ref:ref,planId:planId,week:week,unit:unit,position:pos,exercise:String(plan.Uebung),setNr:item.setNr,
-                  weight:null,reps:null,status:'DUPLIKAT_BEREINIGT',reason:'Mehrere aktive Saetze: neuester Satz behalten, aeltere deaktiviert (V8.2).',
+                checks.push({ref:ref+'#DUP',planId:planId,week:week,unit:unit,position:pos,exercise:String(plan.Uebung),setNr:item.setNr,
+                  weight:null,reps:null,status:'DUPLIKAT_BEREINIGT',reason:'Mehrere aktive Saetze: Satz der Session behalten, aeltere deaktiviert (V8.2).',
                   sheet:entry.sheet,row:item.trainerRow});
               });
-              summary.dupes=(summary.dupes||0)+activeSets.length-1;
+              summary.dupes=(summary.dupes||0)+sorted.length-1;
               activeSets=[keep];
             }
             const decision=trainerActualDecision_(activeSets,item,ref,session.complete);
@@ -597,12 +604,13 @@ function trainerActualForwardSafe_(trainer,sh,plans,sets,week,planId,override){
 function trainerActualOpenConflicts_(ss,planId){
   planId=planNormalize_(planId);
   const rows=[];
-  const sh=ss.getSheetByName(TRAINER_ACTUAL_V719.reviewSheet);
-  if(!sh||sh.getLastRow()<2)return {rows:rows};
+  /* trainerActualReviewSheet_ healt fehlende Spalten (idColumns_), statt auf einem
+     Legacy-Blatt ohne Plan_ID still MAIN-Konflikte zu verlieren. */
+  const sh=trainerActualReviewSheet_(ss);
+  if(sh.getLastRow()<2)return {rows:rows};
   const map=headerMap_(headers_(sh));
   const planCol=map.Plan_ID!==undefined?map.Plan_ID:(map.Trainingsplan_ID!==undefined?map.Trainingsplan_ID:map.Status+1);
-  const width=Math.max(sh.getLastColumn(),TRAINER_ACTUAL_V719.reviewHeaders.length);
-  sh.getRange(2,1,sh.getLastRow()-1,width).getValues().forEach(function(r){
+  sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues().forEach(function(r){
     if(String(r[map.Status])!=='KONFLIKT')return;
     if(planNormalize_(r[planCol])!==planId)return;
     const weight=r[map.Gewicht_Trainer_kg];
@@ -645,10 +653,13 @@ function trainerConflictSetRow_(setSheet,recordId,col){
 function trainerConflictDeactivate_(ss,recordId,flag){
   const setSheet=requireSheet_(ss,'Trainingssaetze'),col=headerMap_(headers_(setSheet));
   const at=trainerConflictSetRow_(setSheet,recordId,col);
-  if(!at)throw new Error('Satz nicht gefunden: '+recordId);
+  /* Tolerant: ist der Satz bereits deaktiviert/entfernt (z. B. durch einen parallelen
+     Worker-Lauf), ist das Ziel dieses Aufrufs ohnehin erreicht. */
+  if(!at)return 0;
   const oldFlags=String(setSheet.getRange(at,col.Qualitaetsflags+1).getValue()||'');
   setSheet.getRange(at,col.Aktiv+1).setValue(false);
   setSheet.getRange(at,col.Qualitaetsflags+1).setValue((oldFlags?oldFlags+' | ':'')+flag);
+  return at;
 }
 
 /** V8.2-Policy: Abgeschlossene WebApp-Sessions sind fuehrend und werden synchronisiert —
@@ -673,7 +684,13 @@ function trainerConflictTakeover_(ss,planId,conflicts){
       String(s.Einheit)===String(plan.Einheit)&&Number(s.Satz_Nr)===Number(c.setNr)&&
       String(s.Uebung_ID)===String(plan.Uebung_ID)&&samePlanPosition_(s,plan);});
     if(current.length>1){
-      current.sort(function(a,b){return new Date(b.Datum).getTime()-new Date(a.Datum).getTime();});
+      /* V8.2-Policy: Bevorzugt bleibt der Satz der App-Session (nicht Trainer-Import),
+         danach der neueste — auch wenn ein Alt-Import ein juengeres Datum traegt. */
+      const rank=function(s){
+        const d=new Date(s.Datum).getTime();
+        return (String(s.Quelle)!==TRAINER_ACTUAL_V719.source?1e12:0)+(isFinite(d)?d:0);
+      };
+      current.sort(function(a,b){return rank(b)-rank(a);});
       current.slice(1).forEach(function(old){
         trainerConflictDeactivate_(ss,String(old.Record_ID),'DUPLIKAT_BEREINIGT');
         old.Aktiv=false;out.deduped++;
@@ -688,10 +705,12 @@ function trainerConflictTakeover_(ss,planId,conflicts){
 /** V8.2: Vorwaertsabgleich eines Plans trotz offener Istwert-Konflikte
  *  (Nutzerentscheid "Trotzdem synchronisieren"). Reihenfolge:
  *  1) Istwert-Import der blockierten Wochen (sichert unimportierte Traineraenderungen
- *     VOR dem Ueberschreiben in die App),
- *  2) Vorwaertsabgleich mit Override (Konflikt-Map + Baseline-Sperre ausgesetzt),
+ *     VOR dem Ueberschreiben in die App). Schlaegt er fehl (Lock/Lease belegt), wird der
+ *     Override ABGEBROCHEN — nichts wird ueberschrieben, der Import-Hinweis bleibt stehen.
+ *  2) Vorwaertsabgleich mit Override — aber NUR fuer die blockierten Wochen (overrideWeeks);
+ *     unberuehrte Wochen behalten ihre Baseline-Sperre.
  *  3) erneuter Istwert-Abgleich (Refresh von Pruefblatt, Baselines und Konflikt-Map);
- *  dadurch erledigen sich Konflikte, die der Sync selbst aufgeloest hat. */
+ *  der Dirty-Marker wird nur fuer Wochen aufgeraeumt, die der Refresh verarbeitet hat. */
 function syncConflictOverridePlan_(planId){
   planId=planNormalize_(planId);
   const props=PropertiesService.getScriptProperties();
@@ -701,18 +720,25 @@ function syncConflictOverridePlan_(planId){
     try{preImport=trainerActualApply_(weeks,false,true,planId);}
     catch(error){preImport={error:String(error&&error.message||error)};}
   }
+  if(preImport&&preImport.error){
+    return {planId:planId,weeks:weeks,preImport:preImport,
+      error:'Vorab-Import fehlgeschlagen: '+preImport.error+' — Override abgebrochen, bitte spaeter erneut versuchen.',
+      remainingBlocked:trainerActualBlockedWeeks_(planId)};
+  }
   let sync=null;
-  try{sync=originalSyncExecutePlan_(false,false,planId,true);}
+  try{sync=originalSyncExecutePlan_(false,false,planId,weeks);}
   catch(error){sync={ok:false,message:String(error&&error.message||error)};}
   const out={planId:planId,weeks:weeks,preImport:preImport,
     sync:sync&&sync.message?{ok:!!sync.ok,message:sync.message,blockedWeeks:(sync.details&&sync.details.blockedWeeks)||[]}:sync};
   if(weeks.length){
     try{out.refresh=trainerActualApply_(weeks,false,true,planId);}
     catch(error){out.refresh={error:String(error&&error.message||error)};}
-    const dirtyKey=planScopedKey_(TRAINER_ACTUAL_V719.dirty,planId);
-    const remainingDirty=trainerActualReadDirty_(planId).filter(function(w){return weeks.indexOf(w)<0;});
-    if(remainingDirty.length)trainerActualStoreDirty_(remainingDirty,planId);
-    else props.deleteProperty(dirtyKey);
+    const processed=out.refresh&&!out.refresh.error?(out.refresh.weeks||[]):[];
+    if(processed.length){
+      const keepDirty=trainerActualReadDirty_(planId).filter(function(w){return processed.indexOf(w)<0;});
+      if(keepDirty.length)trainerActualStoreDirty_(keepDirty,planId);
+      else props.deleteProperty(planScopedKey_(TRAINER_ACTUAL_V719.dirty,planId));
+    }
   }
   out.remainingBlocked=trainerActualBlockedWeeks_(planId);
   return out;
@@ -727,21 +753,28 @@ function SYNC_CONFLICT_OVERRIDE_V81(){
 }
 
 /** V8.2: Konflikte loesen und Sync entlassen. Pro Plan mit offenen Konflikten:
- *  Takeover -> Trotzdem-Sync -> Istwert-Refresh; danach Berichte + Ereignis-Verarbeitung. */
+ *  Takeover -> Trotzdem-Sync -> Istwert-Refresh; danach Berichte + Ereignis-Verarbeitung.
+ *  Fehler einzelner Plaene isolieren die anderen nicht. */
 function RESOLVE_SYNC_CONFLICTS_V81(){
   const ss=installedSpreadsheet_();
   const results=[];
   plans_(ss).forEach(function(planRow){
     const planId=planNormalize_(planRow.Trainingsplan_ID);
-    const open=trainerActualOpenConflicts_(ss,planId);
-    const blocked=trainerActualBlockedWeeks_(planId);
-    if(!open.rows.length&&!blocked.length)return;
-    const entry={planId:planId,code:String(planRow.Code||planId),conflicts:open.rows.length,blockedWeeks:blocked};
-    if(open.rows.length){
-      entry.takeover=withLock_(function(){return trainerConflictTakeover_(ss,planId,open.rows);});
-      if((entry.takeover.deduped||0)>0)markReportsDirty_(true);
+    const entry={planId:planId,code:String(planRow.Code||planId)};
+    try{
+      const open=trainerActualOpenConflicts_(ss,planId);
+      const blocked=trainerActualBlockedWeeks_(planId);
+      if(!open.rows.length&&!blocked.length)return;
+      entry.conflicts=open.rows.length;entry.blockedWeeks=blocked;
+      if(open.rows.length){
+        entry.takeover=withLock_(function(){return trainerConflictTakeover_(ss,planId,open.rows);});
+        if((entry.takeover.deduped||0)>0)markReportsDirty_(true);
+      }
+      entry.override=syncConflictOverridePlan_(planId);
+    }catch(error){
+      entry.error=String(error&&error.message||error);
+      try{entry.override={remainingBlocked:trainerActualBlockedWeeks_(planId)};}catch(_e2){}
     }
-    entry.override=syncConflictOverridePlan_(planId);
     results.push(entry);
   });
   let reports=null;

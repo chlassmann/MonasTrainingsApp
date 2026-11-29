@@ -570,7 +570,7 @@ function originalSyncExecute_(automatic,force){
   return out;
 }
 
-function originalSyncExecutePlan_(automatic,force,planId,override){
+function originalSyncExecutePlan_(automatic,force,planId,overrideWeeks){
   planId=planNormalize_(planId);
   const properties=PropertiesService.getScriptProperties(),id=trainerFileId_(properties);
   if(automatic&&properties.getProperty('SYNC_V79_ACTIVATED')!=='true')return {skipped:true,reason:'Trainerformat noch nicht manuell aktiviert.'};
@@ -587,7 +587,8 @@ function originalSyncExecutePlan_(automatic,force,planId,override){
     repsTextEnsureSourceOnce_(source);
     const planAll=originalSyncIndex_(requireSheet_(source,'Trainingsplan_Coach'));
     const setsAll=originalSyncIndex_(requireSheet_(source,'Trainingssaetze'));
-    const sessionsAll=originalSyncIndex_(requireSheet_(source,'Trainingssessions'));
+    const sessionsSheet=source.getSheetByName('Trainingssessions');
+    const sessionsAll=sessionsSheet?originalSyncIndex_(sessionsSheet):[];
     const plan=planAll.filter(function(p){return planNormalize_(p.Trainingsplan_ID)===planId;});
     const sets=setsAll.filter(function(p){return planNormalize_(p.Trainingsplan_ID)===planId;});
     const weekly=new Set(plan.map(p=>Number(p.Woche)).concat(sets.map(s=>Number(s.Woche))).filter(w=>Number.isInteger(w)&&w>0));
@@ -637,6 +638,12 @@ function originalSyncExecutePlan_(automatic,force,planId,override){
         repsTextEnsureTrainerOnce_(target,result.sheet);
       }
       for(const week of weeks){
+        /* V8.2-Policy: Enthaelt die Woche eine ABGESCHLOSSENE App-Session des Plans, ist
+           diese in jedem Fall fuehrend — Sperrgruende werden nur protokolliert. */
+        const hasCompleted=sessionsAll.some(function(s){return planNormalize_(s.Trainingsplan_ID)===planId&&
+          Number(s.Woche)===week&&String(s.Status)==='ABGESCHLOSSEN';});
+        const weekOverride=Array.isArray(overrideWeeks)&&overrideWeeks.indexOf(week)>=0;
+        let planEditSuppressed=false;
         if(first>1){
           const records=trainerBacksyncReadWeek_(target,plan,week,planId);
           const existing=records.filter(r=>r.exercise);
@@ -650,6 +657,9 @@ function originalSyncExecutePlan_(automatic,force,planId,override){
               properties.deleteProperty(originalSyncConflictKey_(week,planId));
               properties.setProperty(originalSyncTrainerKey_(week,planId),trainerHash);
               properties.setProperty(originalSyncSourceKey_(week,planId),sourceHash);
+            }else if(hasCompleted){
+              warn.push('W'+week+': offener Aenderungskonflikt — Woche enthaelt abgeschlossene App-Sessions (fuehrend), Sperre ignoriert.');
+              planEditSuppressed=true;
             }else{
               warn.push('W'+week+': offener Aenderungskonflikt. Trainerwerte pruefen und widerspruechliche Aenderungen zuruecknehmen.');
               conflicted.push(week);continue;
@@ -658,25 +668,35 @@ function originalSyncExecutePlan_(automatic,force,planId,override){
           if(ready){
             if(previousTrainer&&trainerHash!==previousTrainer){
               trainerBacksyncStoreDirtyWeeks_([week],planId);
-              warn.push('W'+week+': Traineränderung erkannt, Vorwärtsabgleich ausgesetzt. Zuerst rücksynchronisieren.');
-              conflicted.push(week);continue;
+              if(hasCompleted){
+                warn.push('W'+week+': Traineraenderung erkannt — Woche enthaelt abgeschlossene App-Sessions (fuehrend), Sperre ignoriert; Ruecksynchronisierung vorgemerkt.');
+                planEditSuppressed=true;
+              }else{
+                warn.push('W'+week+': Traineränderung erkannt, Vorwärtsabgleich ausgesetzt. Zuerst rücksynchronisieren.');
+                conflicted.push(week);continue;
+              }
             }
           }else if(!result.created&&existing.length&&!originalSyncMatchingPlan_(records,plan,slots,week)){
-            warn.push('W'+week+': vorhandene Trainer-Planwerte weichen ab. Keine automatische Ueberschreibung; manuelle Prüfung erforderlich.');
-            conflicted.push(week);continue;
+            if(hasCompleted){
+              warn.push('W'+week+': vorhandene Trainer-Planwerte weichen ab — Woche enthaelt abgeschlossene App-Sessions (fuehrend), Sperre ignoriert.');
+              planEditSuppressed=true;
+            }else{
+              warn.push('W'+week+': vorhandene Trainer-Planwerte weichen ab. Keine automatische Ueberschreibung; manuelle Prüfung erforderlich.');
+              conflicted.push(week);continue;
+            }
           }
         }
         if(!result.created){
-          if(override===true&&trainerActualBlockedWeeks_(planId).includes(week))
+          if(weekOverride)
             warn.push('W'+week+': Konflikt-Override (V8.2): Vorwaertsabgleich trotz offener Trainer-Istwert-Konflikte ausgefuehrt.');
-          const actualSafety=trainerActualForwardSafe_(target,result.sheet,plan,sets,week,planId,override===true);
+          const actualSafety=trainerActualForwardSafe_(target,result.sheet,plan,sets,week,planId,weekOverride);
           if(actualSafety.note)warn.push('W'+week+': '+actualSafety.note);
           if(!actualSafety.safe){
-            /* V8.2-Policy: Eine in der WebApp abgeschlossene Session ist in jedem Fall
-               fuehrend — Sperrgruende dieser Woche werden ignoriert, der Abgleich laeuft. */
-            const hasCompleted=sessionsAll.some(function(s){return planNormalize_(s.Trainingsplan_ID)===planId&&
-              Number(s.Woche)===week&&String(s.Status)==='ABGESCHLOSSEN';});
             if(hasCompleted){
+              /* Vor dem Ueberschreiben einmalig die Istwerte der Woche einlesen —
+                 schuetzt laufende Sessions und dokumentiert im Pruefblatt. */
+              try{trainerActualApply_([week],false,true,planId);}
+              catch(error){warn.push('W'+week+': Vorab-Import vor Sperre-Umgehung fehlgeschlagen: '+String(error&&error.message||error));}
               warn.push('W'+week+': '+actualSafety.reason+' Woche enthaelt abgeschlossene App-Sessions (fuehrend) — Sperre ignoriert.');
             }else{
               warn.push('W'+week+': '+actualSafety.reason+' Vorwaertsabgleich gesperrt.');
@@ -699,7 +719,9 @@ function originalSyncExecutePlan_(automatic,force,planId,override){
             if(!previousName||previousName===wanted)allowed.add(row);
           });
         }
-        originalSyncFillPlan_(ops,result.sheet,plan,slots,week,first,first>1,warn,planId);
+        /* Bei ignorierter Planwert-Sperre die Planwerte des Trainers nicht ueberschreiben —
+           nur die Istwerte (Session-Daten) der abgeschlossenen App-Session fliessen. */
+        originalSyncFillPlan_(ops,result.sheet,plan,slots,week,first,first>1&&!planEditSuppressed,warn,planId);
         originalSyncFillSets_(ops,result.sheet,plan,sets,slots,week,first,first>1,warn,allowed,setDiag);
       }
       const count=originalSyncBatchWrite_(target,ops);
