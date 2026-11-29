@@ -346,9 +346,12 @@ function UPDATE_START_LINKS_V70() {
 
 /** V8.1: gemeinsame Link-Helfer (Start-Tab + Burger-Menue der Web-App). */
 function webAppBase_(ss){
-  // V8.1 Fix:Deployed-exec-URL bevorzugen (Config-Konstante), dann WebApp_URL-Config, dann /dev-Fallback — sonst landen veraltete /dev-Links im Menue.
-  let web=String((typeof V5!=='undefined'&&V5.WEBAPP_EXEC_URL)||'').trim()||String(getConfig_(ss,'WebApp_URL')||'').trim();
-  if(!web){try{web=String(ScriptApp.getService().getUrl()||'').trim();}catch(e){web='';}}
+  /* V8.1 Fix: Die vom Deployment TATSaeCHLICH bediente exec-URL bevorzugen (ScriptApp.getService().getUrl() — in einer Web-App immer die exec-URL der aktiven Bereitstellung, nie /dev). Erst danach Config-Konstante V5.WEBAPP_EXEC_URL, dann WebApp_URL-Config — sonst landen veraltete Links eines alten Deployments im Menue. */
+  let web='';
+  try{web=String(ScriptApp.getService().getUrl()||'').trim();}catch(e){web='';}
+  if(!/\/macros\/s\//.test(web)||/\/dev/.test(web))web='';
+  if(!web)web=String((typeof V5!=='undefined'&&V5.WEBAPP_EXEC_URL)||'').trim();
+  if(!web)web=String(getConfig_(ss,'WebApp_URL')||'').trim();
   return web?web.replace(/([?&])view=[^&#]*/g,'$1').replace(/[?&]$/,''):'';
 }
 function webAppRoute_(base,view,tab){
