@@ -364,16 +364,16 @@ function sheetGidLink_(ss,name){
   return target?ss.getUrl()+'#gid='+target.getSheetId():'';
 }
 /** V8.1 Burger-Menue der Web-App: die Web-App-Funktionen wie auf dem START-Tab.
- *  Web-App-Routen kommen als '@WEBAPP'-Platzhalter zurueck — der Client loest sie gegen
- *  seine eigene location auf (die Seite wird bereits von der korrekten exec-URL geliefert),
- *  damit die Links nie veralten, egal welche Version deployed ist. */
+ *  Web-App-Routen als absolute URLs ueber webAppBase_ (bevorzugt V5.WEBAPP_EXEC_URL = deployed exec-URL).
+ *  NICHT clientseitig gegen location aufloesen: die App laeuft im googleusercontent-userCodeAppPanel-iframe,
+ *  dort ist location.href die iframe-URL, nicht die exec-URL. */
 function GET_APP_MENU_V8(){
-  const ss=installedSpreadsheet_();
+  const ss=installedSpreadsheet_(),base=webAppBase_(ss);
   return [
-    {label:'Training erfassen',url:'@WEBAPP'},
-    {label:'Trainingshistorie (Web-App)',url:'@WEBAPP?view=history'},
-    {label:'Visualisierung (Web-App)',url:'@WEBAPP?view=history&tab=charts'},
-    {label:'Coach-Verwaltung (Web-App)',url:'@WEBAPP?view=coach'},
+    {label:'Training erfassen',url:base},
+    {label:'Trainingshistorie (Web-App)',url:webAppRoute_(base,'history')},
+    {label:'Visualisierung (Web-App)',url:webAppRoute_(base,'history','charts')},
+    {label:'Coach-Verwaltung (Web-App)',url:webAppRoute_(base,'coach')},
     {label:'Tages-Check-in (Formular)',url:formPublishedUrl_('V5_DAILY_FORM_ID')},
     {label:'Trainingsfeedback (Formular)',url:formPublishedUrl_('V5_FEEDBACK_FORM_ID')},
     {label:'Datentracker (Coach)',url:sheetGidLink_(ss,'Datentracker')}
