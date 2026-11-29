@@ -13,11 +13,11 @@
 <div id="praise" class="hidden" role="status"></div></main><script>
 'use strict';
 const $=id=>document.getElementById(id);let state=null,sessionId=null,current=null,drafts={};let working=false;
-// V8.1: UI-State + letzter Server-State in localStorage — Reload (Android killt Hintergrund-Tab) stellt Session inkl. Eingaben wieder her.
+/* V8.1: UI-State + letzter Server-State in localStorage — Reload (Android killt Hintergrund-Tab) stellt Session inkl. Eingaben wieder her.*/
 const LS_UI_V8='training.ui.v8',LS_STATE_V8='training.state.v8';
 function lsGetV8_(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}}
 function lsSetV8_(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
-function persistUiV8_(){try{lsSetV8_(LS_UI_V8,{ts:Date.now(),planId:selectedPlanV729(),week:$('week').value,unit:sessionId?$('unit').value:String($('unit').value||'').split('|session|')[0],exercise:$('exercise').value,sessionId:sessionId,drafts:drafts})}catch(e){}} // ohne aktive Session immer plain unit persistieren — sonst auto-resumt der naechste Reload
+function persistUiV8_(){try{lsSetV8_(LS_UI_V8,{ts:Date.now(),planId:selectedPlanV729(),week:$('week').value,unit:sessionId?$('unit').value:String($('unit').value||'').split('|session|')[0],exercise:$('exercise').value,sessionId:sessionId,drafts:drafts})}catch(e){}} /* ohne aktive Session immer plain unit persistieren — sonst auto-resumt der naechste Reload*/
 function persistAllV8_(){try{captureDraft()}catch(e){}persistUiV8_()}
 window.addEventListener('pagehide',persistAllV8_);
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')persistAllV8_()});let openRequestV718=0,stateRequestV718=0;let resumeOnSelectV8=false;let boundTrainerPlanTabV729='';const detailsCard=$('details');if(detailsCard)detailsCard.addEventListener('toggle',()=>{const l=$('detailsToggleLabel');if(l)l.textContent=detailsCard.open?'Details einklappen':'Details ausklappen'});
@@ -30,7 +30,7 @@ function api(name,args,done){return rpcV722(name,args).then(done||(()=>{})).catc
 function selectedUnit(){const code=$('unit').value.split('|session|')[0];return state&&state.units.find(u=>u.code===code)}
 function selectedOpenSessionV723(){const u=selectedUnit(),id=$('unit').value.split('|session|')[1];return u&&(u.openSessions||[]).find(s=>s.sessionId===id)}
 function selectedExercise(){const u=selectedUnit();return u&&u.exercises.find(e=>e.planId===$('exercise').value)}
-// V8.1 Session-Fokus: waehrend einer Session sind Plan/Woche/Einheit-Setupfelder irrelevant — Uebungen als Tabs.
+/* V8.1 Session-Fokus: waehrend einer Session sind Plan/Woche/Einheit-Setupfelder irrelevant — Uebungen als Tabs.*/
 function setSessionModeV8_(on){const sf=$('setupFields');if(sf)sf.classList.toggle('hidden',on);const ef=$('exerciseField');if(ef)ef.classList.toggle('hidden',on);const et=$('exTabs');if(et)et.classList.toggle('hidden',!on);const sb=$('startSession');if(sb)sb.classList.toggle('hidden',on);const es=$('exitSession');if(es)es.classList.toggle('hidden',!on)}
 function renderTabsV8_(){const box=$('exTabs');if(!box)return;box.replaceChildren();const u=selectedUnit();if(!u)return;(u.exercises||[]).forEach(x=>{const b=document.createElement('button');b.type='button';b.textContent=x.position+'. '+x.exercise+(x.completed?' ✓':'');b.className=(current&&current.planId===x.planId?'active':'')+(x.completed?' done':'');b.onclick=()=>{captureDraft();$('exercise').value=x.planId;persistUiV8_();if(sessionId)renderExercise()};box.appendChild(b)})}
 function numV8_(v){if(v==null||v==='')return null;let s=String(v).trim().replace(/\s/g,'');if(!s)return null;s=s.replace(/\./g,'').replace(',','.');const n=Number(s);return isFinite(n)?n:null}
@@ -45,7 +45,7 @@ function captureDraft(){if(!current||$('editor').classList.contains('hidden'))re
 function chooseUnit(keepExercise){busy(false);const unit=selectedUnit(),open=selectedOpenSessionV723();if(sessionId&&(!open||open.sessionId!==sessionId))drafts={};sessionId=null;$('startSession').textContent=open?'Gestartete Session fortsetzen':'Session starten';current=null;openRequestV718++;$('details').classList.add('hidden');$('editor').classList.add('hidden');$('exerciseVideoBox').classList.add('hidden');if(!unit){setSessionModeV8_(false);return}$('unitStatus').textContent=unit.completed+' von '+unit.total+' Übungen erfasst · '+unit.status;const sel=$('exercise');sel.replaceChildren();unit.exercises.forEach(x=>{const o=document.createElement('option');o.value=x.planId;o.textContent=x.position+'. '+x.exercise+(x.completed?' ✓':'')+' · '+x.setsPlanned+' Sätze geplant';sel.appendChild(o)});sel.value=keepExercise&&unit.exercises.some(x=>x.planId===keepExercise)?keepExercise:unit.exercises[0]?.planId||'';setSessionModeV8_(false);renderTabsV8_();persistUiV8_();if(open&&resumeOnSelectV8){resumeSelectedV723(keepExercise)}else{info('Plantab, Woche und Einheit prüfen und anschließend die Session starten.')}}
 
 function bindSessionTabV723(tab){
- // V7.29.21: Plantab-Dropdown entfallen — der gebundene Tab wird nur noch im Statustext angezeigt.
+ /* V7.29.21: Plantab-Dropdown entfallen — der gebundene Tab wird nur noch im Statustext angezeigt.*/
  boundTrainerPlanTabV729=tab||'';
  const meta=$('meta');if(meta&&tab)meta.textContent=meta.textContent+' · Plantab '+tab;
 }
@@ -64,8 +64,8 @@ function renderExercise(){current=selectedExercise();if(!current)return;setSessi
  if(prev.length){prevBox.textContent='Vorherige Runde (Woche '+current.previousRound.week+'): '+prev.map(x=>'Satz '+x.set+': '+(x.weight==null?'–':format(x.weight)+' kg')+' × '+(x.reps==null?'–':x.reps)+' Wdh').join(' · ');prevBox.classList.remove('hidden')}else{prevBox.textContent='';prevBox.classList.add('hidden')}
  const draft=drafts[current.planId];const values=draft?draft.sets:Array.from({length:current.setsPlanned},(_,i)=>({weight:sugg[i]!=null?sugg[i]:(prevBySet[i+1]?prevBySet[i+1].weight:null),reps:prevBySet[i+1]?prevBySet[i+1].reps:''}));
  $('sets').replaceChildren();values.forEach((s,i)=>addRow(i,s));$('rir').value=draft?draft.rir:'';$('note').value=draft?draft.note:'';
- // Only rows explicitly belonging to this session may prefill the editor.
- // Never use week/unit/exercise-wide currentSets, which mixes sessions.
+ /* Only rows explicitly belonging to this session may prefill the editor.*/
+ /* Never use week/unit/exercise-wide currentSets, which mixes sessions.*/
  if(!draft&&sessionId){const expectedSession=sessionId,expectedPlan=current.planId;busy(true);api('getSessionExerciseRowsV74',[expectedSession,expectedPlan],res=>{
    if(sessionId!==expectedSession||!current||current.planId!==expectedPlan)return;
    busy(false);if(drafts[expectedPlan])return;
@@ -156,7 +156,7 @@ function uploadExerciseVideoV76(){
    sessionId:id,planId:plan,mime:file.type,filename:file.name,size:file.size
  });
 }
-// Settings are deliberately in the athlete-facing training app, not the coach interface.
+/* Settings are deliberately in the athlete-facing training app, not the coach interface.*/
 function loadAthleteVideoFolderV710(){
  const current=$('athleteFolderCurrent'),status=$('athleteFolderStatus');
  current.textContent='Speicherort wird geladen …';status.textContent='';
@@ -198,7 +198,7 @@ $('athleteFolderSave').onclick=saveAthleteVideoFolderV710;
 $('athleteFolderReload').onclick=loadAthleteVideoFolderV710;
 
 $('uploadExerciseVideo').onclick=uploadExerciseVideoV76;
-// V8.1 Burger-Menue oben rechts: App-Funktionen wie auf dem START-Tab des Stagebuchs.
+/* V8.1 Burger-Menue oben rechts: App-Funktionen wie auf dem START-Tab des Stagebuchs.*/
 function loadAppMenuV8_(){const box=$('burgerMenu');if(!box)return;box.replaceChildren();api('GET_APP_MENU_V8',[],items=>{const base=String(location.href||'').split('?')[0];(items||[]).forEach(it=>{if(!it||!it.url)return;const raw=String(it.url),href=raw.indexOf('@WEBAPP')===0?base+raw.slice(7):raw;const a=document.createElement('a');a.href=href;a.textContent=it.label;if(href.indexOf(base)===0)a.removeAttribute('target');else{a.target='_blank';a.rel='noopener'}box.appendChild(a)})}) /* '@WEBAPP' gegen eigene location aufloesen — nie veraltete Deploy-URLs */}
 $('burger').onclick=(ev)=>{ev.stopPropagation();const m=$('burgerMenu');if(m.classList.contains('hidden')){loadAppMenuV8_();m.classList.remove('hidden')}else{m.classList.add('hidden')}};
 document.addEventListener('click',(ev)=>{const m=$('burgerMenu'),b=$('burger');if(m&&!m.classList.contains('hidden')&&!m.contains(ev.target)&&ev.target!==b)m.classList.add('hidden')});
