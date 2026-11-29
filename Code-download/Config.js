@@ -8,6 +8,9 @@ const V5 = Object.freeze({
   TAB_NAME_MAX: 31,
   // Neue Userdatei (Trainingsapp-Mona), hochgeladen 24.11.2026 – Default, bis Property gesetzt.
   SPREADSHEET_ID: '1UW31EbTc2COSbyxEEnb7hzs1R1pelbFWRc4a-8X1m-8',
+  // Deployed Web-App-URL (exec). ACHTUNG: nach jedem NEUEN clasp-Deployment aktualisieren,
+  // wenn die Web-App-Bereitstellung nicht per "bestehende bearbeiten" auf die neue Version gestellt wird.
+  WEBAPP_EXEC_URL: 'https://script.google.com/macros/s/AKfycbzzxFLEDDVDM9TavDxaX_7KEEwWd92o1iFx-ofK3sconkLylGXA_09FF-tmVLzaNTQV/exec',
   VISIBLE_SHEETS: ['START','Datentracker','Datenvisualisierung','Wochenreport','Trainingsplan_Coach','Zielvorgaben','Trainingsfeedback','Datenqualitaet','QA_Systemtest','Linkpruefung','Konfiguration'],
   SYSTEM_SHEETS: ['Tagesdaten','Trainingssaetze','Trainingsstatus','ChartData','Trainer_Plan_Aenderungen'],
   COLORS: Object.freeze({navy:'#17365D',blue:'#D9EAF7',green:'#E2F0D9',orange:'#FCE4D6',red:'#F4CCCC',gray:'#E7E6E6',white:'#FFFFFF'})

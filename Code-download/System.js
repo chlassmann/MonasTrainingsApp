@@ -346,7 +346,8 @@ function UPDATE_START_LINKS_V70() {
 
 /** V8.1: gemeinsame Link-Helfer (Start-Tab + Burger-Menue der Web-App). */
 function webAppBase_(ss){
-  let web=String(getConfig_(ss,'WebApp_URL')||'').trim();
+  // V8.1 Fix:Deployed-exec-URL bevorzugen (Config-Konstante), dann WebApp_URL-Config, dann /dev-Fallback — sonst landen veraltete /dev-Links im Menue.
+  let web=String((typeof V5!=='undefined'&&V5.WEBAPP_EXEC_URL)||'').trim()||String(getConfig_(ss,'WebApp_URL')||'').trim();
   if(!web){try{web=String(ScriptApp.getService().getUrl()||'').trim();}catch(e){web='';}}
   return web?web.replace(/([?&])view=[^&#]*/g,'$1').replace(/[?&]$/,''):'';
 }
@@ -362,14 +363,17 @@ function sheetGidLink_(ss,name){
   const target=ss.getSheetByName(name);
   return target?ss.getUrl()+'#gid='+target.getSheetId():'';
 }
-/** V8.1 Burger-Menue der Web-App: die Web-App-Funktionen wie auf dem START-Tab. */
+/** V8.1 Burger-Menue der Web-App: die Web-App-Funktionen wie auf dem START-Tab.
+ *  Web-App-Routen kommen als '@WEBAPP'-Platzhalter zurueck — der Client loest sie gegen
+ *  seine eigene location auf (die Seite wird bereits von der korrekten exec-URL geliefert),
+ *  damit die Links nie veralten, egal welche Version deployed ist. */
 function GET_APP_MENU_V8(){
-  const ss=installedSpreadsheet_(),base=webAppBase_(ss);
+  const ss=installedSpreadsheet_();
   return [
-    {label:'Training erfassen',url:base},
-    {label:'Trainingshistorie (Web-App)',url:webAppRoute_(base,'history')},
-    {label:'Visualisierung (Web-App)',url:webAppRoute_(base,'history','charts')},
-    {label:'Coach-Verwaltung (Web-App)',url:webAppRoute_(base,'coach')},
+    {label:'Training erfassen',url:'@WEBAPP'},
+    {label:'Trainingshistorie (Web-App)',url:'@WEBAPP?view=history'},
+    {label:'Visualisierung (Web-App)',url:'@WEBAPP?view=history&tab=charts'},
+    {label:'Coach-Verwaltung (Web-App)',url:'@WEBAPP?view=coach'},
     {label:'Tages-Check-in (Formular)',url:formPublishedUrl_('V5_DAILY_FORM_ID')},
     {label:'Trainingsfeedback (Formular)',url:formPublishedUrl_('V5_FEEDBACK_FORM_ID')},
     {label:'Datentracker (Coach)',url:sheetGidLink_(ss,'Datentracker')}

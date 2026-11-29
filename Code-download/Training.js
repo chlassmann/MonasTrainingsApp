@@ -281,7 +281,7 @@ function requireTrainerPlanTab_(name){
 function withSessionStartLock_(fn){
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(1500))throw new Error('SESSION_START_BUSY');
-  try{return fn();}finally{lock.releaseLock();}
+  try{return fn();}finally{lock.releaseLock();bumpSnapshotCache_();} // V8.1 Fix: Session-Start invalidiert Snapshot-Cache (sonst sieht ein anderes Geraet bis TTL die Session nicht -> "Session nicht gefunden")
 }
 function openSessionV51(unit,selectedWeek,trainerPlanTab,preparedState,preparedSs,planId) {
   planId=planNormalize_(planId);
