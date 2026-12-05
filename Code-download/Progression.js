@@ -16,10 +16,17 @@
 /**
  * V7.29.21: Eine Woche ist vollständig, wenn:
  * 1. aktive Planzeilen vorhanden sind,
- * 2. keine Session der Woche IN_BEARBEITUNG ist,
+ * 2. keine "lebende" Session der Woche IN_BEARBEITUNG ist,
  * 3. jede Einheit der Woche mindestens eine ABGESCHLOSSEN-Session hat.
  * Die Satzvollstaendigkeit (1..Saetze_SOLL) wird bewusst NICHT mehr geprueft:
  * Massgeblich ist der Session-Status, nicht die Satzanzahl.
+ *
+ * V8.2d: "Lebendig" ist eine IN_BEARBEITUNG-Session nur, wenn sie in der App geoeffnet wurde
+ * (noch keine aktiven Saetze) oder mindestens einen aktiven App-Satz hat (Quelle != TRAINER_V719).
+ * Rein per Trainer-Istwert-Import erzeugte Sessions (alle aktiven Saetze Quelle = TRAINER_V719)
+ * sind historische Datensaetze und duerfen die Progression nicht dauerhaft sperren. Eine Einheit
+ * mit solchen importierten Istwerten gilt als erledigt — sonst bliebe eine Woche, in der nur der
+ * Trainer Istwerte erfasst hat, fuer immer gesperrt.
  */
 function progressionWeekComplete_(week, snap, planId) {
   week = Number(week);
@@ -32,20 +39,35 @@ function progressionWeekComplete_(week, snap, planId) {
   if (!plans.length) return false;
 
   const sessions = snap.sessions || [];
+  const sets = snap.sets || [];
+  const activeSetsOf_ = function(sessionId) {
+    return sets.filter(function(x) {
+      return String(x.Session_ID || '') === String(sessionId || '') && v5Bool_(x.Aktiv);
+    });
+  };
   const hasOpenSession = sessions.some(function(s) {
-    return planNormalize_(s.Trainingsplan_ID) === planId &&
-      Number(s.Woche) === week && String(s.Status || '') === 'IN_BEARBEITUNG';
+    if (planNormalize_(s.Trainingsplan_ID) !== planId || Number(s.Woche) !== week ||
+      String(s.Status || '') !== 'IN_BEARBEITUNG') return false;
+    const own = activeSetsOf_(s.Session_ID);
+    if (!own.length) return true;
+    return own.some(function(x) { return String(x.Quelle || '') !== TRAINER_ACTUAL_V719.source; });
   });
   if (hasOpenSession) return false;
 
   // V7.29.21: Session-Status ist massgeblich — jede Einheit der Woche braucht eine ABGESCHLOSSEN-Session.
+  // V8.2d: Einheit mit rein importierten Trainer-Istwerten (IN_BEARBEITUNG + aktive TRAINER_V719-Saetze)
+  // gilt ebenfalls als erledigt.
   const units = [...new Set(plans.map(function(p) { return String(p.Einheit); }))];
   return units.every(function(u) {
     return sessions.some(function(s) {
-      return planNormalize_(s.Trainingsplan_ID) === planId &&
-        Number(s.Woche) === week &&
-        String(s.Einheit) === u &&
-        String(s.Status || '') === 'ABGESCHLOSSEN';
+      if (planNormalize_(s.Trainingsplan_ID) !== planId || Number(s.Woche) !== week || String(s.Einheit) !== u) return false;
+      const status = String(s.Status || '');
+      if (status === 'ABGESCHLOSSEN') return true;
+      if (status === 'IN_BEARBEITUNG') {
+        const own = activeSetsOf_(s.Session_ID);
+        return own.length > 0 && own.every(function(x) { return String(x.Quelle || '') === TRAINER_ACTUAL_V719.source; });
+      }
+      return false;
     });
   });
 }

@@ -184,7 +184,13 @@ function trainerActualReconcileReview_(ss,processedWeeks,currentConflictRefs,pla
   const sh=trainerActualReviewSheet_(ss),width=TRAINER_ACTUAL_V719.reviewHeaders.length;
   const props=PropertiesService.getScriptProperties();
   if(sh.getLastRow()<2){
-    const kept=trainerActualConflictMap_();Object.keys(kept).forEach(function(k){if(k.split('|')[0]===planId)delete kept[k];});
+    const kept=trainerActualConflictMap_();
+    // V8.2d: Legacy-Keys ohne '|' gehoeren zu MAIN (siehe trainerActualBlockedWeeks_) und
+    // werden beim Reconcile von MAIN mit entfernt.
+    Object.keys(kept).forEach(function(k){
+      const owner=String(k).indexOf('|')<0?PLAN_RAUM_V729.MAIN:String(k).split('|')[0];
+      if(planNormalize_(owner)===planId)delete kept[k];
+    });
     props.setProperty(TRAINER_ACTUAL_V719.conflicts,JSON.stringify(kept));
     return kept;
   }
@@ -210,7 +216,13 @@ function trainerActualReconcileReview_(ss,processedWeeks,currentConflictRefs,pla
   });
   const kept=trainerActualConflictMap_();
   const out={};
-  Object.keys(kept).forEach(function(k){if(k.split('|')[0]!==planId)out[k]=kept[k];});
+  // V8.2d: Legacy-Keys ohne '|' gehoeren zu MAIN; beim Reconcile von MAIN werden sie entfernt
+  // (bisher blieben sie ewig stehen, weil '1' !== 'MAIN') und nur bei aktuell offener
+  // KONFLIKT-Zeile als 'MAIN|<woche>' neu aufgebaut.
+  Object.keys(kept).forEach(function(k){
+    const owner=String(k).indexOf('|')<0?PLAN_RAUM_V729.MAIN:String(k).split('|')[0];
+    if(planNormalize_(owner)!==planId)out[k]=kept[k];
+  });
   Object.keys(conflicts).forEach(function(k){
     if(k.split('|')[0]!==planId)return;
     out[k]='Offene Satzkonflikte: '+conflicts[k]+' (Tab '+TRAINER_ACTUAL_V719.reviewSheet+').';
