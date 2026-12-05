@@ -41,8 +41,21 @@ jobs:
 
       - name: Clasp-Authentifizierung aus Secret wiederherstellen
         run: |
+          if [ -z "${{ secrets.CLASPRC_JSON }}" ]; then
+            echo "::error::Secret CLASPRC_JSON ist nicht gesetzt oder leer. Bitte anlegen unter Settings -> Secrets and variables -> Actions (Wert = kompletter Inhalt von ~/.clasprc.json)."
+            exit 1
+          fi
           printf '%s' "${{ secrets.CLASPRC_JSON }}" > "$HOME/.clasprc.json"
           chmod 600 "$HOME/.clasprc.json"
+          node -e "
+            const fs=require('fs');
+            let c;
+            try{c=JSON.parse(fs.readFileSync(process.env.HOME+'/.clasprc.json','utf8'));}
+            catch(e){console.error('::error::CLASPRC_JSON ist kein gueltiges JSON ('+e.message+'). Wert muss der komplette Inhalt von ~/.clasprc.json sein.');process.exit(1);}
+            const missing=['refresh_token','client_id','client_secret'].filter(k=>!c[k]);
+            if(missing.length){console.error('::error::CLASPRC_JSON fehlt Feld(er): '+missing.join(', ')+'. Bitte komplettes ~/.clasprc.json hinterlegen (Werte werden nicht geloggt).');process.exit(1);}
+            console.log('CLASPRC_JSON ok (Felder geprueft, Werte nicht geloggt).');
+          "
 
       - name: clasp installieren
         run: npm install -g @google/clasp
