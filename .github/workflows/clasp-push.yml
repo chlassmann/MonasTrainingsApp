@@ -1,8 +1,9 @@
 name: Clasp Push (Google Apps Script)
 
 # Push auf main ODER manueller Start ueber den Actions-Tab ("Run workflow").
-# Fuehrt `clasp push` im Verzeichnis Code-download aus und aktualisiert damit
-# das Apps-Script-Projekt, das in Code-download/.clasp.json (scriptId) steht.
+# Pusht das Verzeichnis Code-download in das Apps-Script-Projekt aus
+# Code-download/.clasp.json (scriptId). Wegen clasp 3.4 (rootDir-Security)
+# wird dazu im Push-Schritt eine CI-Config clasp-ci.json im Repo-Root erzeugt.
 #
 # Voraussetzung: Repository-Secret CLASPRC_JSON mit dem kompletten Inhalt der
 # lokalen ~/.clasprc.json (OAuth-Client + Refresh-Token), angelegt unter
@@ -88,4 +89,16 @@ jobs:
         run: npm install -g @google/clasp
 
       - name: clasp push
-        run: clasp push
+        # clasp 3.4 lehnt rootDir ""/"." im .clasp.json als Escape ab und pusht dann
+        # silently 0 Dateien ("Skipping push.", Exit 0). Deshalb zur Laufzeit eine
+        # CI-Config im Repo-Root erzeugen mit rootDir als striktem Unterverzeichnis.
+        working-directory: ${{ github.workspace }}
+        run: |
+          node -e "
+            const fs=require('fs');
+            const c=JSON.parse(fs.readFileSync('Code-download/.clasp.json','utf8'));
+            c.rootDir='Code-download';
+            fs.writeFileSync('clasp-ci.json',JSON.stringify(c,null,2));
+            console.log('CI-Config clasp-ci.json erzeugt (rootDir=Code-download, scriptId aus Code-download/.clasp.json)');
+          "
+          clasp push --force --project "$GITHUB_WORKSPACE/clasp-ci.json"
