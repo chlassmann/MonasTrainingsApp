@@ -62,17 +62,25 @@ jobs:
             try{c=JSON.parse(raw.trim());}
             catch(e){console.error('::error::Secret ist kein gueltiges JSON: '+e.message);process.exit(1);}
             if(!c||typeof c!=='object'||Array.isArray(c)){console.error('::error::Secret muss ein JSON-Objekt sein.');process.exit(1);}
-            const hasToken=o=>o&&typeof o==='object'&&['access_token','refresh_token','id_token'].some(k=>!!o[k]);
+            const hasToken=o=>o&&typeof o==='object'&&!Array.isArray(o)&&['access_token','refresh_token','id_token'].some(k=>!!o[k]);
+            // Rekursive Suche nach Token-Objekten (beliebige Verschachtelungstiefe).
+            const found=[];
+            (function walk(o,path){
+              if(!o||typeof o!=='object')return;
+              if(hasToken(o)){found.push({path:path||'(root)',obj:o});return;}
+              for(const k of Object.keys(o)){if(o[k]&&typeof o[k]==='object')walk(o[k],path?path+'/'+k:k);}
+            })(c,'');
             let out=c,account='';
             if(!hasToken(c)){
-              const accounts=Object.keys(c).filter(k=>hasToken(c[k]));
               const want=(process.env.CLASPRC_ACCOUNT||'').trim();
-              if(want&&hasToken(c[want])){out=c[want];account=want;}
-              else if(!want&&accounts.length===1){out=c[accounts[0]];account=accounts[0];}
-              else{console.error('::error::Top-Level ohne Token-Feld. Account-Keys mit Token: '+(accounts.join(', ')||'(keine)')+'. Bitte CLASPRC_ACCOUNT-Secret auf einen davon setzen (nur Name, kein Wert).');process.exit(1);}
+              let pick=null;
+              if(want)pick=found.find(f=>f.path.split('/').indexOf(want)>=0)||null;
+              if(!pick&&!want&&found.length===1)pick=found[0];
+              if(!pick){console.error('::error::Kein Token-Objekt gefunden. Gefundene Pfade (Namen only): '+(found.map(f=>f.path).join(', ')||'(keine)')+'. Bitte CLASPRC_ACCOUNT-Secret auf einen Pfad-Namen setzen (nur Name, kein Wert).');process.exit(1);}
+              out=pick.obj;account=pick.path;
             }
             fs.writeFileSync(home+'/.clasprc.json',JSON.stringify(out,null,2));
-            console.log('CLASPRC ok'+(account?' — Account "'+account+'" ausgewaehlt':'')+' — ~/.clasprc.json geschrieben, Schluessel (Namen only): '+Object.keys(out).join(', '));
+            console.log('CLASPRC ok'+(account?' — Token-Objekt "'+account+'" ausgewaehlt':'')+' — ~/.clasprc.json geschrieben, Schluessel (Namen only): '+Object.keys(out).join(', '));
           "
           chmod 600 "$HOME/.clasprc.json"
 
