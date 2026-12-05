@@ -464,8 +464,8 @@ function TRAINER_PLAN_BACKSYNC_NOW_V714() {
   let planId=PLAN_RAUM_V729.MAIN,planCode=null;
   if(planList.length>1){
     // V7.29.21: Planauswahl als Dropdown-Dialog statt Freitext (BacksyncDialog.html)
-    const html=HtmlService.createHtmlOutputFromFile('BacksyncDialog').setWidth(460).setHeight(300);
-    ui.showModalDialog(html);
+    const html=HtmlService.createHtmlOutputFromFile('BacksyncDialog');
+    ui.showModalDialog(html,'Traineränderungen einlesen',460,300);
     return {status:'DIALOG_OPEN'};
   }
   const dirtyKey=planScopedKey_(TRAINER_BACKSYNC_V714.dirtyWeeks,planId);
