@@ -49,12 +49,17 @@ jobs:
           chmod 600 "$HOME/.clasprc.json"
           node -e "
             const fs=require('fs');
+            const raw=fs.readFileSync(process.env.HOME+'/.clasprc.json','utf8');
+            console.log('Secret-Laenge: '+Buffer.byteLength(raw,'utf8')+' Bytes (Wert selbst wird nicht geloggt).');
+            if(raw.charCodeAt(0)===0xFEFF){console.error('::error::CLASPRC_JSON beginnt mit einem BOM. Bitte Wert ohne BOM speichern (reines JSON ab der ersten geschweiften Klammer).');process.exit(1);}
+            const t=raw.trim();
+            if(t[0]!=='{'||t[t.length-1]!=='}'){console.error('::error::CLASPRC_JSON muss ein JSON-Objekt sein (erstes Zeichen {, letztes Zeichen }). Pruefe: Wert nicht zusaetzlich in Anfuehrungszeichen gesetzt und nicht als maskierter Platzhalter kopiert.');process.exit(1);}
             let c;
-            try{c=JSON.parse(fs.readFileSync(process.env.HOME+'/.clasprc.json','utf8'));}
-            catch(e){console.error('::error::CLASPRC_JSON ist kein gueltiges JSON ('+e.message+'). Wert muss der komplette Inhalt von ~/.clasprc.json sein.');process.exit(1);}
+            try{c=JSON.parse(t);}
+            catch(e){console.error('::error::CLASPRC_JSON ist kein gueltiges JSON: '+e.message+'. Der Wert muss exakt der Dateiinhalt von ~/.clasprc.json sein (kein maskierter ***-Text, keine zusaetzlichen Anfuehrungszeichen).');process.exit(1);}
             const missing=['refresh_token','client_id','client_secret'].filter(k=>!c[k]);
-            if(missing.length){console.error('::error::CLASPRC_JSON fehlt Feld(er): '+missing.join(', ')+'. Bitte komplettes ~/.clasprc.json hinterlegen (Werte werden nicht geloggt).');process.exit(1);}
-            console.log('CLASPRC_JSON ok (Felder geprueft, Werte nicht geloggt).');
+            if(missing.length){console.error('::error::CLASPRC_JSON fehlt Feld(er): '+missing.join(', ')+'. Bitte komplettes ~/.clasprc.json hinterlegen (nur Feldnamen werden geloggt, nie Werte).');process.exit(1);}
+            console.log('CLASPRC_JSON ok (Struktur und Pflichtfelder geprueft, Werte nicht geloggt).');
           "
 
       - name: clasp installieren
