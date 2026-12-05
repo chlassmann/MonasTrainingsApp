@@ -576,7 +576,7 @@ function originalSyncExecutePlan_(automatic,force,planId,overrideWeeks){
   if(automatic&&properties.getProperty('SYNC_V79_ACTIVATED')!=='true')return {skipped:true,reason:'Trainerformat noch nicht manuell aktiviert.'};
   if(!id)throw new Error('Originaldatei noch nicht verbunden.');
   const lease=acquireMaintenanceLease_(planIsMain_(planId)?'FORWARD_SYNC':'FORWARD_SYNC__'+planId);
-  if(!lease){if(automatic)return {skipped:true,reason:'MAINTENANCE_BUSY'};throw new Error('Synchronisierung läuft bereits. Bitte später erneut versuchen.');}
+  if(!lease){if(automatic)return {skipped:true,reason:'MAINTENANCE_BUSY'};throw new Error('Synchronisierung läuft bereits — '+maintenanceLeaseInfoText_()+'.');}
   try{
     const source=installedSpreadsheet_(),target=SpreadsheetApp.openById(id);
     if(source.getId()===target.getId())throw new Error('Quelle und Ziel identisch.');

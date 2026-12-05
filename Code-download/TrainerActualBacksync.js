@@ -294,7 +294,7 @@ function trainerActualApply_(weeks,automatic,tolerateMissingSheets,planId){
   if(!valid.length)return {status:'SKIPPED',reason:'NO_WEEKS'};
   if(valid.length>TRAINER_BACKSYNC_V714.maxWeeksPerRun)throw new Error('Maximal 30 Wochen in einem Durchlauf.');
   const lease=acquireMaintenanceLease_(planIsMain_(planId)?'TRAINER_ACTUAL_BACKSYNC':'TRAINER_ACTUAL_BACKSYNC__'+planId);
-  if(!lease)throw new Error('Synchronisierung ist belegt.');
+  if(!lease)throw new Error('Synchronisierung ist belegt — '+maintenanceLeaseInfoText_()+'.');
   let didChange=false;
   try{
     const source=installedSpreadsheet_(),trainer=SpreadsheetApp.openById(targetId);
