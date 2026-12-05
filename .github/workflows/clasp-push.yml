@@ -40,33 +40,41 @@ jobs:
           for f in *.js; do node --check "$f" || exit 1; done
 
       - name: Clasp-Authentifizierung aus Secret wiederherstellen
+        env:
+          CLASPRC_B64: ${{ secrets.CLASPRC_JSON_B64 }}
+          CLASPRC_RAW: ${{ secrets.CLASPRC_JSON }}
+          CLASPRC_ACCOUNT: ${{ secrets.CLASPRC_ACCOUNT }}
         run: |
           # Empfohlen: CLASPRC_JSON_B64 (base64 von ~/.clasprc.json) — ASCII-sicher gegen
           # Kodierungsverluste durch PowerShell-Pipes. Fallback: CLASPRC_JSON (rohes JSON).
-          if [ -n "${{ secrets.CLASPRC_JSON_B64 }}" ]; then
-            printf '%s' "${{ secrets.CLASPRC_JSON_B64 }}" | base64 -d > "$HOME/.clasprc.json"
-          elif [ -n "${{ secrets.CLASPRC_JSON }}" ]; then
-            printf '%s' "${{ secrets.CLASPRC_JSON }}" > "$HOME/.clasprc.json"
-          else
-            echo "::error::Kein Secret gesetzt. Empfohlen: CLASPRC_JSON_B64 anlegen (base64-kodierter Inhalt von ~/.clasprc.json) unter Settings -> Secrets and variables -> Actions. Alternativ CLASPRC_JSON mit rohem JSON (nur via GitHub-UI empfohlen)."
-            exit 1
-          fi
-          chmod 600 "$HOME/.clasprc.json"
+          # Multi-Account-Datei (Top-Level-Keys wie "mona"/"christian" mit verschachtelten
+          # Token-Feldern): Account wird per CLASPRC_ACCOUNT gewaehlt oder bei eindeutigem
+          # Treffer automatisch genommen und flach als ~/.clasprc.json geschrieben.
           node -e "
-            const fs=require('fs');
-            const raw=fs.readFileSync(process.env.HOME+'/.clasprc.json','utf8');
-            console.log('Secret-Laenge: '+Buffer.byteLength(raw,'utf8')+' Bytes (Wert selbst wird nicht geloggt).');
-            if(raw.charCodeAt(0)===0xFEFF){console.error('::error::CLASPRC_JSON beginnt mit einem BOM. Bitte Wert ohne BOM speichern (reines JSON ab der ersten geschweiften Klammer).');process.exit(1);}
-            const t=raw.trim();
-            if(t[0]!=='{'||t[t.length-1]!=='}'){console.error('::error::CLASPRC_JSON muss ein JSON-Objekt sein (erstes Zeichen {, letztes Zeichen }). Pruefe: Wert nicht zusaetzlich in Anfuehrungszeichen gesetzt und nicht als maskierter Platzhalter kopiert.');process.exit(1);}
+            const fs=require('fs'),home=process.env.HOME;
+            let raw='';
+            if(process.env.CLASPRC_B64){raw=Buffer.from(process.env.CLASPRC_B64,'base64').toString('utf8');}
+            else if(process.env.CLASPRC_RAW){raw=process.env.CLASPRC_RAW;}
+            else{console.error('::error::Kein Secret gesetzt. Empfohlen: CLASPRC_JSON_B64 (base64 von ~/.clasprc.json) als Repository-Secret anlegen.');process.exit(1);}
+            console.log('Secret-Laenge: '+Buffer.byteLength(raw,'utf8')+' Bytes (Wert wird nicht geloggt).');
+            if(raw.charCodeAt(0)===0xFEFF)raw=raw.slice(1);
             let c;
-            try{c=JSON.parse(t);}
-            catch(e){console.error('::error::CLASPRC_JSON ist kein gueltiges JSON: '+e.message+'. Der Wert muss exakt der Dateiinhalt von ~/.clasprc.json sein (kein maskierter ***-Text, keine zusaetzlichen Anfuehrungszeichen).');process.exit(1);}
-            // Nur Struktur pruefen, nie Feldwerte loggen; clasp prueft die Auth selbst.
-            console.log('CLASPRC_JSON ok (valides JSON-Objekt). Vorhandene Schluessel (Namen only): '+Object.keys(c).join(', '));
-            const hasToken=['access_token','refresh_token','id_token'].some(k=>!!c[k]);
-            if(!hasToken)console.log('Hinweis: kein access_token/refresh_token/id_token gefunden — falls clasp push mit Auth-Fehler endet, Datei ~/.clasprc.json pruefen.');
+            try{c=JSON.parse(raw.trim());}
+            catch(e){console.error('::error::Secret ist kein gueltiges JSON: '+e.message);process.exit(1);}
+            if(!c||typeof c!=='object'||Array.isArray(c)){console.error('::error::Secret muss ein JSON-Objekt sein.');process.exit(1);}
+            const hasToken=o=>o&&typeof o==='object'&&['access_token','refresh_token','id_token'].some(k=>!!o[k]);
+            let out=c,account='';
+            if(!hasToken(c)){
+              const accounts=Object.keys(c).filter(k=>hasToken(c[k]));
+              const want=(process.env.CLASPRC_ACCOUNT||'').trim();
+              if(want&&hasToken(c[want])){out=c[want];account=want;}
+              else if(!want&&accounts.length===1){out=c[accounts[0]];account=accounts[0];}
+              else{console.error('::error::Top-Level ohne Token-Feld. Account-Keys mit Token: '+(accounts.join(', ')||'(keine)')+'. Bitte CLASPRC_ACCOUNT-Secret auf einen davon setzen (nur Name, kein Wert).');process.exit(1);}
+            }
+            fs.writeFileSync(home+'/.clasprc.json',JSON.stringify(out,null,2));
+            console.log('CLASPRC ok'+(account?' — Account "'+account+'" ausgewaehlt':'')+' — ~/.clasprc.json geschrieben, Schluessel (Namen only): '+Object.keys(out).join(', '));
           "
+          chmod 600 "$HOME/.clasprc.json"
 
       - name: clasp installieren
         run: npm install -g @google/clasp
