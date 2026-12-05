@@ -623,6 +623,25 @@ function releaseMaintenanceLease_(token){
   }catch(e){Logger.log('Wartungsreservierung konnte nicht freigegeben werden: '+String(e));}
   finally{if(locked){try{guard.releaseLock();}catch(e){}}}
 }
+/** Nur Metadaten des Wartungs-Lease (Kind, Alter, Restlaufzeit) — keine Secrets. */
+function maintenanceLeaseStatus_(){
+  const raw=PropertiesService.getScriptProperties().getProperty('V718_MAINTENANCE_LEASE');
+  if(!raw)return {held:false};
+  let held=null;try{held=JSON.parse(raw);}catch(_e){return {held:true,invalid:true};}
+  const at=Number(held&&held.at);
+  const ageMin=Number.isFinite(at)?Math.max(0,Math.round((Date.now()-at)/60000)):null;
+  return {held:true,kind:String(held&&held.kind||'?'),ageMin:ageMin,
+    expiresInMin:Number.isFinite(at)?Math.max(0,35-ageMin):null};
+}
+/** Lesbarer Hinweis, wer die Wartungssperre haelt (oder dass nur der Lock busy war). */
+function maintenanceLeaseInfoText_(){
+  const st=maintenanceLeaseStatus_();
+  if(!st.held)return 'der Script-Lock war 5 s nicht verfuegbar (kurzzeitig — bitte erneut versuchen)';
+  if(st.invalid)return 'ein ungueltiger Lease-Eintrag ist hinterlegt (laeuft nach 35 min automatisch ab)';
+  return 'gehalten von '+st.kind+' (seit '+(st.ageMin==null?'?':st.ageMin)+' min'+
+    (st.expiresInMin!=null?', auto-Expiry noch '+st.expiresInMin+' min':'')+')';
+}
+
 function CHECK_WARTUNG_V718(){
   const p=PropertiesService.getScriptProperties();
   const raw=p.getProperty('V718_MAINTENANCE_LEASE');
@@ -724,7 +743,7 @@ function PROCESS_PENDING_REPORTS_V54(){
 
 function REFRESH_REPORTS_NOW_V54(){
   const lease=acquireMaintenanceLease_('MANUAL_REPORTS');
-  if(!lease)throw new Error('Synchronisierung oder Berichtserstellung läuft bereits. Bitte später erneut versuchen.');
+  if(!lease)throw new Error('Synchronisierung oder Berichtserstellung läuft bereits — '+maintenanceLeaseInfoText_()+'.');
   try{
     const ss=installedSpreadsheet_(),props=PropertiesService.getScriptProperties();
     const marker=props.getProperty('V54_DIRTY_AT');

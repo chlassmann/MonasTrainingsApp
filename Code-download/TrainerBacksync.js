@@ -354,7 +354,7 @@ function trainerBacksyncExecute_(weeks, automatic, planId) {
   if (uniqueWeeks.length > TRAINER_BACKSYNC_V714.maxWeeksPerRun) throw new Error('Zu viele Wochen in einem Rücksynchronisierungslauf: ' + uniqueWeeks.length);
 
   const lease=acquireMaintenanceLease_(planIsMain_(planId)?'REVERSE_SYNC':'REVERSE_SYNC__'+planId);
-  if(!lease)throw new Error('Rücksynchronisierung wird verschoben: Wartung oder Synchronisierung läuft bereits.');
+  if(!lease)throw new Error('Rücksynchronisierung wird verschoben — '+maintenanceLeaseInfoText_()+'.');
   try {
     const source = installedSpreadsheet_(), target = SpreadsheetApp.openById(targetId);
     originalSyncValidateTarget_(target);
