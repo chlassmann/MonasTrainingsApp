@@ -62,11 +62,10 @@ jobs:
             let c;
             try{c=JSON.parse(t);}
             catch(e){console.error('::error::CLASPRC_JSON ist kein gueltiges JSON: '+e.message+'. Der Wert muss exakt der Dateiinhalt von ~/.clasprc.json sein (kein maskierter ***-Text, keine zusaetzlichen Anfuehrungszeichen).');process.exit(1);}
+            // Nur Struktur pruefen, nie Feldwerte loggen; clasp prueft die Auth selbst.
+            console.log('CLASPRC_JSON ok (valides JSON-Objekt). Vorhandene Schluessel (Namen only): '+Object.keys(c).join(', '));
             const hasToken=['access_token','refresh_token','id_token'].some(k=>!!c[k]);
-            if(!hasToken){console.error('::error::CLASPRC_JSON enthaelt weder access_token noch refresh_token noch id_token — bitte komplettes ~/.clasprc.json verwenden (nur Feldnamen werden geprueft, nie Werte).');process.exit(1);}
-            const optional=['refresh_token','client_id','client_secret'].filter(k=>!c[k]);
-            if(optional.length)console.log('Hinweis: optionale Felder fehlen: '+optional.join(', ')+' — clasp prueft die Authentifizierung selbst.');
-            console.log('CLASPRC_JSON ok (valides JSON mit Token-Feld, Werte nicht geloggt).');
+            if(!hasToken)console.log('Hinweis: kein access_token/refresh_token/id_token gefunden — falls clasp push mit Auth-Fehler endet, Datei ~/.clasprc.json pruefen.');
           "
 
       - name: clasp installieren
