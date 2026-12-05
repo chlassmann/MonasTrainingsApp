@@ -40,17 +40,22 @@ function progressionWeekComplete_(week, snap, planId) {
 
   const sessions = snap.sessions || [];
   const sets = snap.sets || [];
+  const allSetsOf_ = function(sessionId) {
+    return sets.filter(function(x) { return String(x.Session_ID || '') === String(sessionId || ''); });
+  };
   const activeSetsOf_ = function(sessionId) {
-    return sets.filter(function(x) {
-      return String(x.Session_ID || '') === String(sessionId || '') && v5Bool_(x.Aktiv);
-    });
+    return allSetsOf_(sessionId).filter(function(x) { return v5Bool_(x.Aktiv); });
+  };
+  // Import-only: Session hat mindestens einen Satz und ausschliesslich TRAINER_V719-Saetze
+  // (aktiv oder deaktiviert) — also nie in der App geoeffnet/bearbeitet worden.
+  const isImportOnlySession_ = function(s) {
+    const all = allSetsOf_(s.Session_ID);
+    return all.length > 0 && all.every(function(x) { return String(x.Quelle || '') === TRAINER_ACTUAL_V719.source; });
   };
   const hasOpenSession = sessions.some(function(s) {
     if (planNormalize_(s.Trainingsplan_ID) !== planId || Number(s.Woche) !== week ||
       String(s.Status || '') !== 'IN_BEARBEITUNG') return false;
-    const own = activeSetsOf_(s.Session_ID);
-    if (!own.length) return true;
-    return own.some(function(x) { return String(x.Quelle || '') !== TRAINER_ACTUAL_V719.source; });
+    return !isImportOnlySession_(s);
   });
   if (hasOpenSession) return false;
 
@@ -65,7 +70,7 @@ function progressionWeekComplete_(week, snap, planId) {
       if (status === 'ABGESCHLOSSEN') return true;
       if (status === 'IN_BEARBEITUNG') {
         const own = activeSetsOf_(s.Session_ID);
-        return own.length > 0 && own.every(function(x) { return String(x.Quelle || '') === TRAINER_ACTUAL_V719.source; });
+        return isImportOnlySession_(s) && own.length > 0;
       }
       return false;
     });
