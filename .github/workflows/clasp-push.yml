@@ -41,11 +41,16 @@ jobs:
 
       - name: Clasp-Authentifizierung aus Secret wiederherstellen
         run: |
-          if [ -z "${{ secrets.CLASPRC_JSON }}" ]; then
-            echo "::error::Secret CLASPRC_JSON ist nicht gesetzt oder leer. Bitte anlegen unter Settings -> Secrets and variables -> Actions (Wert = kompletter Inhalt von ~/.clasprc.json)."
+          # Empfohlen: CLASPRC_JSON_B64 (base64 von ~/.clasprc.json) — ASCII-sicher gegen
+          # Kodierungsverluste durch PowerShell-Pipes. Fallback: CLASPRC_JSON (rohes JSON).
+          if [ -n "${{ secrets.CLASPRC_JSON_B64 }}" ]; then
+            printf '%s' "${{ secrets.CLASPRC_JSON_B64 }}" | base64 -d > "$HOME/.clasprc.json"
+          elif [ -n "${{ secrets.CLASPRC_JSON }}" ]; then
+            printf '%s' "${{ secrets.CLASPRC_JSON }}" > "$HOME/.clasprc.json"
+          else
+            echo "::error::Kein Secret gesetzt. Empfohlen: CLASPRC_JSON_B64 anlegen (base64-kodierter Inhalt von ~/.clasprc.json) unter Settings -> Secrets and variables -> Actions. Alternativ CLASPRC_JSON mit rohem JSON (nur via GitHub-UI empfohlen)."
             exit 1
           fi
-          printf '%s' "${{ secrets.CLASPRC_JSON }}" > "$HOME/.clasprc.json"
           chmod 600 "$HOME/.clasprc.json"
           node -e "
             const fs=require('fs');
