@@ -25,7 +25,7 @@ Status lokal (alles vorbereitet, **nichts gepusht**):
    1. SETUP/Installation ausführen (setzt `V5_SPREADSHEET_ID`, `V5_INSTALLATION_ID`)
    2. Trainerdatei verbinden → setzt `ORIGINAL_SYNC_V77_TARGET_ID` = neue Trainer-ID
    3. Plan → „Trainingspläne aus Trainerdatei importieren“ (erkennt `Trainingsplan- REGEN-RA` als REGEN-RA)
-   4. Trainer-Sync → „Traineränderungen jetzt einlesen" → „Trainer-Istwerte einlesen" → „Originalvorlage jetzt abgleichen"
+   4. Trainer-Sync → „Alles jetzt synchronisieren (empfohlen)" – löst Abhängigkeiten (z. B. Ready-Marker W>10) per Self-Healing automatisch; oder einzeln: „Schritt 2: Trainer-Änderungen jetzt übernehmen" → „Schritt 3: Trainings-Istwerte einlesen" → „Schritt 4: Plan an Trainerdatei senden"
 5. **Web-App bereitstellen**: neue Bereitstellung (executeAs deployer, access = nur ich), dann Menü „Web-App-Link registrieren" (`WebApp_URL`), **„Version: Neu" nicht vergessen** – sonst läuft die alte Version (war die Ursache des leeren Formulars).
 6. **Verifikation**: Re-Clone + `diff -rq`, QA_Systemtest, Web-App öffnen (4 Dropdowns müssen sich füllen), eine Test-Session starten/beenden/löschen, `PLAN_DEBUG_SYNC_V729` (nur Editor) loggt JSON.
 
