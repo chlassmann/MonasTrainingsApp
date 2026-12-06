@@ -370,7 +370,7 @@ function trainerBacksyncExecute_(weeks, automatic, planId) {
       if(week>10&&props.getProperty(originalSyncReadyKey_(week,planId))!=='true'){
         // V8.3 Self-Healing: fehlenden Ready-Marker automatisch nachholen, wenn der
         // Trainerplan zur App passt; nur bei echter Abweichung weiter sperren.
-        const healed=originalSyncEnsureReadyMarkers_(target,current,[week],planId)[0];
+        const healed=originalSyncEnsureReadyMarkers_(target,current,setRows,[week],planId)[0];
         if(healed&&healed.healed){
           healedWeeks.push(week);
           allWarnings.push('W'+week+': Sicherheitsreferenz automatisch wiederhergestellt (Vorwärtsabgleich/Planprüfung nachgeholt).');
@@ -560,8 +560,9 @@ function SYNC_ALL_NOW_V82(){
   plans_(ss).forEach(function(planRow){
     const planId=planNormalize_(planRow.Trainingsplan_ID);
     const planRows=originalSyncIndex_(requireSheet_(ss,'Trainingsplan_Coach')).filter(function(r){return planNormalize_(r.Trainingsplan_ID)===planId;});
+    const setRows=originalSyncIndex_(requireSheet_(ss,'Trainingssaetze')).filter(function(r){return planNormalize_(r.Trainingsplan_ID)===planId;});
     const weeks=[...new Set(planRows.map(function(r){return Number(r.Woche);}).filter(function(w){return Number.isInteger(w)&&w>10;}))];
-    if(weeks.length)out.heal[planId]=originalSyncEnsureReadyMarkers_(target,planRows,weeks,planId);
+    if(weeks.length)out.heal[planId]=originalSyncEnsureReadyMarkers_(target,planRows,setRows,weeks,planId);
     const dirty=trainerBacksyncReadDirtyWeeks_(planId);
     if(dirty.length){
       const dirtyKey=planScopedKey_(TRAINER_BACKSYNC_V714.dirtyWeeks,planId),mark=p.getProperty(dirtyKey);
