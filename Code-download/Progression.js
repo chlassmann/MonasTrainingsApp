@@ -27,11 +27,19 @@
  * sind historische Datensaetze und duerfen die Progression nicht dauerhaft sperren. Eine Einheit
  * mit solchen importierten Istwerten gilt als erledigt — sonst bliebe eine Woche, in der nur der
  * Trainer Istwerte erfasst hat, fuer immer gesperrt.
+ *
+ * V8.3: Die Wochen 1-6 des Hauptplans (MAIN) werden in der Progression vollstaendig ignoriert.
+ * Diese Wochen wurden nur im Trainersheet erfasst und haben in der App keine Sessions -
+ * sie duerfen die Freigabe nicht dauerhaft auf Woche 1 sperren. Gilt ausschliesslich fuer
+ * MAIN; alle anderen Plaene werden unveraendert behandelt.
  */
+const PROGRESSION_V83 = Object.freeze({ mainIgnoredWeeks: 6 });
+
 function progressionWeekComplete_(week, snap, planId) {
   week = Number(week);
   planId = planNormalize_(planId);
   if (!Number.isInteger(week) || week < 1) return false;
+  if (planIsMain_(planId) && week <= PROGRESSION_V83.mainIgnoredWeeks) return true;
 
   const plans = (snap.plan || []).filter(function(p) {
     return Number(p.Woche) === week && v5Bool_(p.Aktiv) && planNormalize_(p.Trainingsplan_ID) === planId;
