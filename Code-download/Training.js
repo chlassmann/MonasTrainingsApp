@@ -242,18 +242,6 @@ function DELETE_SESSION_V51(sessionId){
  return report;
 }
 
-function trainerPlanTabs_(target){
-  return target.getSheets().map(function(sh){return sh.getName();})
-    .filter(function(name){return /^Trainingsplan-/i.test(String(name).trim());})
-    .sort(function(a,b){return String(a).localeCompare(String(b),'de',{numeric:true,sensitivity:'base'});});
-}
-function GET_TRAINER_PLAN_TABS_V721(){
-  const id=trainerFileId_();
-  if(!id)throw new Error('Trainerdatei ist nicht verbunden. Bitte zuerst im Trainingstagebuch-Menü verbinden.');
-  const target=SpreadsheetApp.openById(id),tabs=trainerPlanTabs_(target);
-  if(!tabs.length)throw new Error('In der Trainerdatei wurde kein Tab gefunden, dessen Name mit „Trainingsplan-“ beginnt.');
-  return tabs.map(function(name){return {name:name,label:name.replace(/^Trainingsplan-\s*/i,'')||name};});
-}
 function trainerPlanTabKey_(name){
   return String(name||'')
     .replace(/[‐‑‒–—−]/g,'-')

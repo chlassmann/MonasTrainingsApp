@@ -199,24 +199,6 @@ function originalSyncInputCells_(fn){
   }
 }
 
-/** Only remove copied HARD-CODED observations; original formulas survive 1:1. */
-function originalSyncCleanTemplateConstants_(sheet){
-  const input=new Set();originalSyncInputCells_(function(row,col){input.add(row+':'+col);});
-  const ranges=[];const rowMin=ORIGINAL_SYNC_V77.STARTS[0],rowCount=ORIGINAL_SYNC_V77.LAST_ROW-rowMin+1;
-  for(let k=0;k<10;k++){
-    const left=11+k*ORIGINAL_SYNC_V77.WEEK_STRIDE,width=42;
-    const rg=sheet.getRange(rowMin,left,rowCount,width);
-    const values=rg.getValues(),formulas=rg.getFormulas();
-    for(let i=0;i<rowCount;i++)for(let j=0;j<width;j++){
-      const row=rowMin+i,col=left+j;
-      if(!input.has(row+':'+col)||formulas[i][j]||values[i][j]===''||values[i][j]==null)continue;
-      ranges.push(sheet.getRange(row,col).getA1Notation());
-    }
-  }
-  for(let i=0;i<ranges.length;i+=150)sheet.getRangeList(ranges.slice(i,i+150)).clearContent();
-  return ranges.length;
-}
-
 /** Restore formulas accidentally erased by V7.14, never overwrite ANY user value.
  * M1: gleicher Zeilenbereich wie CleanTemplateConstants (bis LAST_ROW). */
 function originalSyncRestoreMissingFormulas_(target,base,sheet){
@@ -343,23 +325,6 @@ function originalSyncMatchingPlan_(records,plan,slots,week){
       &&equal(rec.technique,p.Technik)
       &&equal(rec.note,p.Plan_Notiz);
   });
-}
-
-/** Never delete a coach sheet automatically. After a MANUAL deletion/recreation,
- * reset the per-week hashes so a brand-new blank template is not misidentified as a trainer edit. */
-function originalSyncResetRecreatedBlock_(first,planId){
-  if(!Number.isInteger(first)||first<=1||(first-1)%10!==0)throw new Error('Ungültiger Blattblock zum Zurücksetzen: '+first);
-  planId=planNormalize_(planId);
-  const p=PropertiesService.getScriptProperties();
-  const keys=[planScopedKey_('SYNC_V79_BLOCK_'+first,planId),planScopedKey_('SYNC_V715_FORMULA_CHECK_'+first,planId)];
-  for(let week=first;week<first+10;week++)keys.push(
-    originalSyncReadyKey_(week,planId),originalSyncSourceKey_(week,planId),
-    originalSyncTrainerKey_(week,planId),originalSyncConflictKey_(week,planId));
-  keys.forEach(function(key){p.deleteProperty(key);});
-  const pending=trainerBacksyncReadDirtyWeeks_().filter(function(week){return week<first||week>=first+10;});
-  if(pending.length)p.setProperty(TRAINER_BACKSYNC_V714.dirtyWeeks,JSON.stringify({weeks:pending,nonce:Utilities.getUuid()}));
-  else p.deleteProperty(TRAINER_BACKSYNC_V714.dirtyWeeks);
-  return {block:first+'-'+(first+9),keysCleared:keys.length};
 }
 
 function originalSyncGetSheet_(target,base,first,plan){
