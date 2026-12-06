@@ -278,6 +278,34 @@ function originalSyncReadyKey_(week,planId){return planScopedKey_('SYNC_V715_REA
 function originalSyncSourceKey_(week,planId){return planScopedKey_('SYNC_V715_SRC_'+week,planId);}
 function originalSyncTrainerKey_(week,planId){return planScopedKey_('SYNC_V715_TRAINER_'+week,planId);}
 function originalSyncConflictKey_(week,planId){return planScopedKey_('SYNC_V715_CONFLICT_'+week,planId);}
+
+/** V8.3 Self-Healing: Ready-/Baseline-Marker fuer Wochen > 10 gegen den aktuellen
+ * Trainerplan verifizieren und bei Uebereinstimmung neu setzen. Wochen <= 10 brauchen
+ * keinen Marker. Liefert pro Woche {week, ready, healed, reason?}. */
+function originalSyncEnsureReadyMarkers_(target, planRows, weeks, planId){
+  planId=planNormalize_(planId);
+  const props=PropertiesService.getScriptProperties();
+  const out=[];
+  (weeks||[]).forEach(function(week){
+    week=Number(week);
+    if(!Number.isInteger(week)||week<=0)return;
+    if(week<=10){out.push({week:week,ready:true,healed:false,skipped:true});return;}
+    if(props.getProperty(originalSyncReadyKey_(week,planId))==='true'){out.push({week:week,ready:true,healed:false});return;}
+    let records=null,reason='';
+    try{records=trainerBacksyncReadWeek_(target,planRows,week,planId);}
+    catch(error){reason=String(error&&error.message||error);}
+    if(records&&originalSyncMatchingPlan_(records,planRows,null,week)){
+      props.setProperty(originalSyncReadyKey_(week,planId),'true');
+      props.setProperty(originalSyncSourceKey_(week,planId),originalSyncPlanHash_(planRows,week));
+      props.setProperty(originalSyncTrainerKey_(week,planId),originalSyncTrainerHash_(records));
+      props.deleteProperty(originalSyncConflictKey_(week,planId));
+      out.push({week:week,ready:true,healed:true});
+    }else{
+      out.push({week:week,ready:false,healed:false,reason:reason||'Trainerplan weicht vom App-Plan ab; manuelle Pruefung noetig.'});
+    }
+  });
+  return out;
+}
 function originalSyncMatchingPlan_(records,plan,slots,week){
   const active=plan.filter(p=>Number(p.Woche)===week&&originalSyncActive_(p.Aktiv));
   if(!active.length)return false;
@@ -618,6 +646,9 @@ function originalSyncExecutePlan_(automatic,force,planId,overrideWeeks){
         if(oldSheet&&first>1){
           originalSyncEnsureTitles_(oldSheet,first);
           repsTextEnsureTrainerOnce_(target,oldSheet);
+          // V8.3 Self-Healing: Ready-Marker auch bei unveraendertem Blatt aktuell halten,
+          // damit die Ruecksynchronisierung (W>10) nicht an fehlenden Markern scheitert.
+          originalSyncEnsureReadyMarkers_(target,plan,[...weekly].filter(function(w){return w>=first&&w<first+10;}),planId);
         }
         changed.push({sheet:sheetName,cells:0,unchanged:true});continue;
       }

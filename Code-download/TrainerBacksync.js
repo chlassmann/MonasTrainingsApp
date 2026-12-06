@@ -364,11 +364,20 @@ function trainerBacksyncExecute_(weeks, automatic, planId) {
     const planRows = planRowsAll.filter(function(row){return planNormalize_(row.Trainingsplan_ID)===planId;});
     const setRows = setRowsAll.filter(function(row){return planNormalize_(row.Trainingsplan_ID)===planId;});
     let current = planRows.map(function(row) { return Object.assign({}, row); });
-    const allChanges = [], allWarnings = [];
+    const allChanges = [], allWarnings = [], healedWeeks = [];
 
     uniqueWeeks.forEach(function(week) {
       if(week>10&&props.getProperty(originalSyncReadyKey_(week,planId))!=='true'){
-        throw new Error('W'+week+': Vorwärtsabgleich und Planprüfung fehlen. Rücksynchronisierung aus Sicherheitsgründen gesperrt.');
+        // V8.3 Self-Healing: fehlenden Ready-Marker automatisch nachholen, wenn der
+        // Trainerplan zur App passt; nur bei echter Abweichung weiter sperren.
+        const healed=originalSyncEnsureReadyMarkers_(target,current,[week],planId)[0];
+        if(healed&&healed.healed){
+          healedWeeks.push(week);
+          allWarnings.push('W'+week+': Sicherheitsreferenz automatisch wiederhergestellt (Vorwärtsabgleich/Planprüfung nachgeholt).');
+        }
+        if(!healed||!healed.ready){
+          throw new Error('W'+week+': Vorwärtsabgleich und Planprüfung fehlen. Rücksynchronisierung aus Sicherheitsgründen gesperrt.');
+        }
       }
       const records = trainerBacksyncReadWeek_(target, current, week, planId);
       if(week>10){
@@ -439,6 +448,7 @@ function trainerBacksyncExecute_(weeks, automatic, planId) {
       blocked: allChanges.filter(function(change) { return change.action === 'BLOCKED'; }).length,
       added: allChanges.filter(function(change) { return change.action === 'ADDED'; }).length,
       deactivated: allChanges.filter(function(change) { return change.action === 'DEACTIVATED'; }).length,
+      healedWeeks: healedWeeks,
       warnings: allWarnings.slice(0, 50), warningCount: allWarnings.length };
     props.setProperty(planScopedKey_(TRAINER_BACKSYNC_V714.lastResult, planId), JSON.stringify(result));
     return result;
@@ -465,14 +475,14 @@ function TRAINER_PLAN_BACKSYNC_NOW_V714() {
   if(planList.length>1){
     // V7.29.21: Planauswahl als Dropdown-Dialog statt Freitext (BacksyncDialog.html)
     const html=HtmlService.createHtmlOutputFromFile('BacksyncDialog').setWidth(460).setHeight(300);
-    ui.showModalDialog(html,'Traineränderungen einlesen');
+    ui.showModalDialog(html,'Trainer-Änderungen übernehmen');
     return {status:'DIALOG_OPEN'};
   }
   const dirtyKey=planScopedKey_(TRAINER_BACKSYNC_V714.dirtyWeeks,planId);
   const dirty = trainerBacksyncReadDirtyWeeks_(planId);
   let weeks = dirty;
   if (!weeks.length) {
-    const answer = ui.prompt('Traineränderungen einlesen', 'Woche oder Bereich eingeben, z. B. 11 oder 11-12. Dieser Menüpunkt liest nur Planfelder. Für Trainingssätze den Menüpunkt Trainer-Istwerte verwenden.', ui.ButtonSet.OK_CANCEL);
+    const answer = ui.prompt('Trainer-Änderungen übernehmen', 'Woche oder Bereich eingeben, z. B. 11 oder 11-12. Dieser Menüpunkt liest nur Planfelder. Für Trainingssätze den Menüpunkt „Trainings-Istwerte einlesen" verwenden.', ui.ButtonSet.OK_CANCEL);
     if (answer.getSelectedButton() !== ui.Button.OK) return { status: 'CANCELLED' };
     weeks = trainerBacksyncParseWeeks_(answer.getResponseText());
   }
@@ -534,4 +544,57 @@ function CHECK_TRAINER_BACKSYNC_V714() {
     perPlan: perPlan
   };
   Logger.log(JSON.stringify(result)); return result;
+}
+
+/** V8.3: Konsolidierter Sync-Lauf in abhängigkeitskorrekter Reihenfolge:
+ *  1) Ready-Marker Self-Healing, 2) Trainer-Planänderungen einlesen,
+ *  3) Trainer-Istwerte einlesen, 4) Vorwärtsabgleich (App -> Trainerdatei),
+ *  5) Berichte aktualisieren. Löst die bisherigen manuellen Einzelschritte
+ *  (z. B. W15-Sperre durch fehlende Ready-Marker) automatisch auf. */
+function SYNC_ALL_NOW_V82(){
+  requireMenuContext_();
+  const ss=installedSpreadsheet_(),p=PropertiesService.getScriptProperties(),ui=SpreadsheetApp.getUi();
+  if(!trainerFileId_(p))throw new Error('Zuerst Trainerdatei verbinden (Trainer-Sync > Trainerdatei verbinden).');
+  const target=SpreadsheetApp.openById(trainerFileId_(p));
+  const out={at:new Date().toISOString(),heal:{},trainerPlan:{},trainerActual:{},forward:null,reports:null,errors:[]};
+  plans_(ss).forEach(function(planRow){
+    const planId=planNormalize_(planRow.Trainingsplan_ID);
+    const planRows=originalSyncIndex_(requireSheet_(ss,'Trainingsplan_Coach')).filter(function(r){return planNormalize_(r.Trainingsplan_ID)===planId;});
+    const weeks=[...new Set(planRows.map(function(r){return Number(r.Woche);}).filter(function(w){return Number.isInteger(w)&&w>10;}))];
+    if(weeks.length)out.heal[planId]=originalSyncEnsureReadyMarkers_(target,planRows,weeks,planId);
+    const dirty=trainerBacksyncReadDirtyWeeks_(planId);
+    if(dirty.length){
+      const dirtyKey=planScopedKey_(TRAINER_BACKSYNC_V714.dirtyWeeks,planId),mark=p.getProperty(dirtyKey);
+      try{
+        const r=trainerBacksyncExecute_(dirty,false,planId);
+        if(mark&&p.getProperty(dirtyKey)===mark)p.deleteProperty(dirtyKey);
+        if(r&&r.applied)scheduleOneShotUpdate_();
+        out.trainerPlan[planId]=r;
+      }catch(error){out.trainerPlan[planId]={error:String(error&&error.message||error)};out.errors.push('Trainer-Änderungen '+planId+': '+out.trainerPlan[planId].error);}
+    }
+    const actualDirty=trainerActualReadDirty_(planId);
+    if(actualDirty.length){
+      const actualKey=planScopedKey_(TRAINER_ACTUAL_V719.dirty,planId),mark=p.getProperty(actualKey);
+      try{
+        const r=trainerActualApply_(actualDirty,false,false,planId);
+        if(mark&&p.getProperty(actualKey)===mark)p.deleteProperty(actualKey);
+        out.trainerActual[planId]=r;
+      }catch(error){out.trainerActual[planId]={error:String(error&&error.message||error)};out.errors.push('Trainer-Istwerte '+planId+': '+out.trainerActual[planId].error);}
+    }
+  });
+  try{
+    const r=originalSyncExecute_(false,false);
+    out.forward=(r&&typeof r.ok==='boolean')?{ok:r.ok,message:r.message,blockedWeeks:(r.details&&r.details.blockedWeeks)||[],warningCount:(r.details&&r.details.warningCount)||0}:r;
+    if(r&&r.ok===false)out.errors.push('Vorwärtsabgleich: '+String(r.message||'teilweise gesperrt'));
+  }catch(error){out.forward={error:String(error&&error.message||error)};out.errors.push('Vorwärtsabgleich: '+out.forward.error);}
+  try{out.reports=PROCESS_PENDING_REPORTS_V54();}catch(error){out.reports={error:String(error&&error.message||error)};out.errors.push('Berichte: '+out.reports.error);}
+  Logger.log(JSON.stringify(out));
+  const healedCount=Object.keys(out.heal).reduce(function(n,k){return n+out.heal[k].filter(function(x){return x.healed;}).length;},0);
+  const appliedCount=Object.keys(out.trainerPlan).reduce(function(n,k){const r=out.trainerPlan[k];return n+((r&&r.applied)||0);},0);
+  const msg=['Self-Healing: '+healedCount+' Woche(n) automatisch geprüft/wiederhergestellt.',
+    'Trainer-Änderungen übernommen: '+appliedCount+' Änderung(en).',
+    'Vorwärtsabgleich (Plan an Trainerdatei): '+(out.forward&&out.forward.ok===false?'TEILWEISE GESPERRT':(out.forward&&out.forward.error?'FEHLER':'OK')),
+    'Berichte: '+(out.reports&&out.reports.status||'-')].concat(out.errors.length?['Fehler: '+out.errors.join(' | ')]:[]).join('\n');
+  ui.alert('Synchronisation abgeschlossen',msg,ui.ButtonSet.OK);
+  return out;
 }
