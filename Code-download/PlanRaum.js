@@ -314,7 +314,7 @@ function PLAN_RAUM_AUTO_IMPORT_V729(){
     registered.push({code:unique,bezeichnung:label,templateTab:trimmed});
   });
   const result={status:registered.length?'IMPORTIERT':'NICHTS_ZU_TUN',gefundeneKandidaten:candidates,
-    registriert:registered,uebersprungen:skipped,hinweis:'Der initiale Abgleich ("Originalvorlage jetzt abgleichen") legt fuer neue Pl\u00e4ne die Wochenbl\u00f6cke automatisch an.'};
+    registriert:registered,uebersprungen:skipped,hinweis:'V8.3: Ein Plan umfasst maximal 10 Wochen. Wochenbloecke ab Woche 11 werden nicht mehr automatisch angelegt - Tab bitte manuell in der Trainerdatei erstellen und als neuen Plan registrieren.'};
   Logger.log(JSON.stringify(result));return result;
 }
 
@@ -394,4 +394,143 @@ function PLAN_RAUM_RESET_IMPORTS_V729(){
   syncFormUnitChoicesSafe_();
   Logger.log(JSON.stringify(report));
   return report;
+}
+
+/** V8.3: Haengt die Wochen 11-20 des Hauptplans (MAIN) auf die Wochen 1-10 eines
+ * Ziel-Plans um (z. B. FORTSETZUNG). Ein Plan umfasst maximal 10 Wochen; das Folge-Tab
+ * hat der Trainer manuell in der Trainerdatei angelegt und als neuen Plan registriert.
+ * Betrifft nur das Trainingstagebuch: Trainingsplan_Coach, Trainingssessions,
+ * Trainingssaetze, Trainingsstatus sowie Session_ID-Verweise in Trainingsfeedback /
+ * Uebungsvideos. Plan_ID/Planposition_ID bleiben stabil (UUIDs); Session_ID und
+ * Satz-Record_ID werden komposit neu vergeben. Stale Sync-Properties von MAIN fuer
+ * die Wochen 11-20 werden entfernt. Abbruch bei Kollision, wenn der Ziel-Plan in den
+ * Wochen 1-10 bereits eigene Planzeilen hat. Idempotent (erneuter Lauf findet keine
+ * MAIN-Zeilen in W11-20 mehr). */
+function PLAN_MIGRATE_W11_20_V83(){
+  requireMenuContext_();
+  const ui=SpreadsheetApp.getUi();
+  const code=ui.prompt('Wochen 11-20 umhaengen','Ziel-Plan (Kurzcode), auf dessen Wochen 1-10 die MAIN-Wochen 11-20 umgehangen werden. Leer = FORTSETZUNG.',ui.ButtonSet.OK_CANCEL);
+  if(code.getSelectedButton()!==ui.Button.OK)return {status:'CANCELLED'};
+  const wanted=String(code.getResponseText()||'').trim().toUpperCase()||'FORTSETZUNG';
+  const ss=installedSpreadsheet_();
+  const hit=plans_(ss).find(function(p){return String(p.Code||'').trim().toUpperCase()===wanted;});
+  if(!hit)throw new Error('Kein Plan mit Kurzcode '+wanted+' registriert. Bitte zuerst registrieren (Menue Plan -> "Trainingsplaene aus Trainerdatei importieren").');
+  const planId=planNormalize_(hit.Trainingsplan_ID);
+  if(planIsMain_(planId))throw new Error('Ziel-Plan darf nicht MAIN sein.');
+  const resp=ui.alert('Umhaengen bestaetigen','Alle MAIN-Wochen 11-20 werden in Plan '+wanted+' auf die Wochen 1-10 umgehangen (Planzeilen, Sessions, Saetze, Status; Session-/Satz-IDs werden neu vergeben). Fortfahren?',ui.ButtonSet.YES_NO);
+  if(resp!==ui.Button.YES)return {status:'CANCELLED'};
+  return withLock_(function(){
+    const props=PropertiesService.getScriptProperties();
+    const srcId=PLAN_RAUM_V729.MAIN,tgtCode=planCodeOf_(ss,planId),tgtTab=String(hit.Template_Tab||'').trim();
+    const inRange=function(w){w=Number(w);return Number.isInteger(w)&&w>=11&&w<=20;};
+    const newWeek=function(w){return Number(w)-10;};
+    const report={zielPlan:wanted,planId:planId,planZeilen:0,sessions:0,saetze:0,status:0,feedback:0,videos:0,propertiesGeloescht:0};
+
+    const planSheet=requireSheet_(ss,'Trainingsplan_Coach');
+    idColumns_(planSheet,['Trainingsplan_ID']);
+    const ph=headers_(planSheet),pm=headerMap_(ph),pn=planSheet.getLastRow();
+    const prows=pn>1?planSheet.getRange(2,1,pn-1,ph.length).getValues():[];
+    ensureSessionStructure_(ss);
+    const sessSheet=requireSheet_(ss,'Trainingssessions');
+    idColumns_(sessSheet,['Trainingsplan_ID']);
+    const sh=headers_(sessSheet),sm=headerMap_(sh),sn=sessSheet.getLastRow();
+    const srows=sn>1?sessSheet.getRange(2,1,sn-1,sh.length).getValues():[];
+    const setSheet=requireSheet_(ss,'Trainingssaetze');
+    idColumns_(setSheet,['Trainingsplan_ID']);
+    const zh=headers_(setSheet),zm=headerMap_(zh),zn=setSheet.getLastRow();
+    const zrows=zn>1?setSheet.getRange(2,1,zn-1,zh.length).getValues():[];
+
+    // Nichts zu tun, wenn MAIN keine Wochen 11-20 mehr hat (idempotent).
+    if(!prows.some(function(r){return planIsMain_(r[pm.Trainingsplan_ID])&&inRange(r[pm.Woche]);})){
+      report.hinweis='Keine MAIN-Wochen 11-20 vorhanden - nichts umgehangen.';
+      logRuntime_('INFO','PLAN_MIGRATE_W11_20_V83',report);
+      return report;
+    }
+    // Kollisionspruefung: Ziel-Plan darf in den Wochen 1-10 noch keine eigenen Planzeilen haben.
+    const existingTarget=prows.filter(function(r){return planNormalize_(r[pm.Trainingsplan_ID])===planId&&Number(r[pm.Woche])>=1&&Number(r[pm.Woche])<=10;});
+    if(existingTarget.length)throw new Error('Ziel-Plan '+wanted+' hat in den Wochen 1-10 bereits '+existingTarget.length+' Planzeilen. Bitte zuerst aufraeumen (Menue Plan -> "Plan-Reparatur: falsch importierte Daten entfernen") und erneut ausfuehren.');
+
+    // 1) Planzeilen + Session-Map vorberechnen (schreibt noch nichts)
+    const posToPlanId=new Map(),planDirty=[],sessionMap=new Map(),sessDirty=[];
+    prows.forEach(function(r,i){
+      if(!planIsMain_(r[pm.Trainingsplan_ID])||!inRange(r[pm.Woche]))return;
+      r[pm.Woche]=newWeek(r[pm.Woche]);r[pm.Trainingsplan_ID]=planId;planDirty.push(i);report.planZeilen++;
+      const pp=String(r[pm.Planposition_ID]||'').trim();
+      if(pp)posToPlanId.set(pp,String(r[pm.Plan_ID]||'').trim());
+    });
+    srows.forEach(function(r,i){
+      if(!planIsMain_(r[sm.Trainingsplan_ID])||!inRange(r[sm.Woche]))return;
+      const oldId=String(r[sm.Session_ID]||'').trim();
+      const nid=sessionId_(tgtCode,newWeek(r[sm.Woche]),String(r[sm.Einheit]));
+      r[sm.Woche]=newWeek(r[sm.Woche]);r[sm.Trainingsplan_ID]=planId;r[sm.Session_ID]=nid;
+      if(tgtTab)r[sm.Trainer_Plantab]=tgtTab;
+      if(oldId)sessionMap.set(oldId,nid);
+      sessDirty.push(i);report.sessions++;
+    });
+    // 2) Saetze vorberechnen
+    const setDirty=[];
+    zrows.forEach(function(r,i){
+      if(!planIsMain_(r[zm.Trainingsplan_ID])||!inRange(r[zm.Woche]))return;
+      const w=newWeek(r[zm.Woche]);
+      let nid=sessionMap.get(String(r[zm.Session_ID]||'').trim());
+      if(!nid){try{nid=sessionId_(tgtCode,w,String(r[zm.Einheit]));}catch(e){nid='';}}
+      r[zm.Woche]=w;r[zm.Trainingsplan_ID]=planId;
+      if(nid){
+        r[zm.Session_ID]=nid;
+        const pid=posToPlanId.get(String(r[zm.Planposition_ID]||'').trim())||'';
+        r[zm.Record_ID]=pid?satzIdForPlanRow_(nid,{Plan_ID:pid},Number(r[zm.Satz_Nr])):satzIdForSession_(nid,String(r[zm.Uebung]),Number(r[zm.Satz_Nr]));
+      }
+      setDirty.push(i);report.saetze++;
+    });
+    // 3) Trainingsstatus vorberechnen
+    const stSheet=ss.getSheetByName('Trainingsstatus');
+    let stData=null;
+    if(stSheet&&stSheet.getLastRow()>1){
+      idColumns_(stSheet,['Trainingsplan_ID']);
+      const th=headers_(stSheet),tm=headerMap_(th);
+      if(tm.Woche!==undefined&&tm.Trainingsplan_ID!==undefined){
+        const trows=stSheet.getRange(2,1,stSheet.getLastRow()-1,th.length).getValues(),tDirty=[];
+        trows.forEach(function(r,i){if(planIsMain_(r[tm.Trainingsplan_ID])&&inRange(r[tm.Woche])){r[tm.Woche]=newWeek(r[tm.Woche]);r[tm.Trainingsplan_ID]=planId;tDirty.push(i);report.status++;}});
+        stData={sheet:stSheet,rows:trows,dirty:tDirty};
+      }
+    }
+    // 4) Session_ID-Verweise in Trainingsfeedback / Uebungsvideos vorberechnen
+    const refData=[];
+    [['Trainingsfeedback','feedback'],['Uebungsvideos','videos']].forEach(function(pair){
+      const sheet=ss.getSheetByName(pair[0]);
+      if(!sheet||sheet.getLastRow()<2)return;
+      const hh=headers_(sheet),mm=headerMap_(hh);
+      if(mm.Session_ID===undefined)return;
+      const rows=sheet.getRange(2,1,sheet.getLastRow()-1,hh.length).getValues(),dirty=[];
+      rows.forEach(function(r,i){
+        const old=String(r[mm.Session_ID]||'').trim();
+        if(old&&sessionMap.has(old)){r[mm.Session_ID]=sessionMap.get(old);dirty.push(i);report[pair[1]]++;}
+      });
+      if(dirty.length)refData.push({sheet:sheet,rows:rows,dirty:dirty});
+    });
+
+    // 5) Schreiben
+    writeChangedBlocks_(planSheet,2,prows,planDirty);
+    writeChangedBlocks_(sessSheet,2,srows,sessDirty);
+    writeChangedBlocks_(setSheet,2,zrows,setDirty);
+    if(stData)writeChangedBlocks_(stData.sheet,2,stData.rows,stData.dirty);
+    refData.forEach(function(d){writeChangedBlocks_(d.sheet,2,d.rows,d.dirty);});
+
+    // 6) Stale Sync-Properties von MAIN fuer die Wochen 11-20 entfernen
+    withPropsLock_(function(){
+      const keys=[planScopedKey_('SYNC_V79_BLOCK_11',srcId),planScopedKey_('SYNC_V715_FORMULA_CHECK_11',srcId)];
+      for(let w=11;w<=20;w++)keys.push(originalSyncReadyKey_(w,srcId),originalSyncSourceKey_(w,srcId),originalSyncTrainerKey_(w,srcId),originalSyncConflictKey_(w,srcId),planScopedKey_(TRAINER_ACTUAL_V719.baseline+w,srcId));
+      keys.forEach(function(k){if(props.getProperty(k)){props.deleteProperty(k);report.propertiesGeloescht++;}});
+      const dirty=trainerBacksyncReadDirtyWeeks_(srcId).filter(function(w){return !inRange(w);});
+      const dkey=planScopedKey_(TRAINER_BACKSYNC_V714.dirtyWeeks,srcId);
+      if(dirty.length)props.setProperty(dkey,JSON.stringify({weeks:dirty,nonce:Utilities.getUuid()}));
+      else props.deleteProperty(dkey);
+    });
+
+    markReportsDirty_(true);
+    syncFormUnitChoicesSafe_();
+    logRuntime_('INFO','PLAN_MIGRATE_W11_20_V83',report);
+    Logger.log(JSON.stringify(report));
+    return report;
+  });
 }

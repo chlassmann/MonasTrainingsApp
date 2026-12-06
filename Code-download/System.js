@@ -15,6 +15,7 @@ function onOpen() {
     .addItem('Plan-Raum-Setup/Migration ausführen', 'MIGRATE_PLAN_RAUM_V729')
     .addItem('ID-Schema V8.0: Datenbestand migrieren (Session-/Satz-IDs)', 'MIGRATE_IDS_V8')
     .addItem('Plan-Reparatur: falsch importierte Daten entfernen', 'PLAN_RAUM_RESET_IMPORTS_V729')
+    .addItem('Wochen 11-20 von MAIN auf Ziel-Plan umhaengen (V8.3)', 'PLAN_MIGRATE_W11_20_V83')
     .addItem('Neue Übung hinzufügen', 'UI_PLAN_ADD_V63')
     .addItem('Neue Einheit anlegen', 'UI_UNIT_ADD_V63')
     .addItem('Trainingswoche kopieren', 'UI_WEEK_COPY_V63')
