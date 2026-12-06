@@ -18,7 +18,7 @@ const V5 = Object.freeze({
 
 const HEADERS_V5 = Object.freeze({
   Tagesdaten: ['Record_ID','Datum','Gewicht_kg','Uhrzeit','Protein_g','Kohlenhydrate_g','Fett_g','Ballaststoffe_g','Protein_Feedings','Saettigung','Schritte','Schlaf_h','Energie','Cardio_min','Cardio_Typ','Einheit','Ziel','Ernaehrungsaenderung','Notizen','Quelle','Datenstatus','Qualitaetsflags','Kalorien_kcal','Taille_cm','Brust_cm','Huefte_cm','Oberarm_cm','Oberschenkel_cm'],
-  Trainingsplan_Coach: ['Plan_ID','Woche','Einheit','Wochentag','Einheitsname','Uebung_ID','Position','Muskelgruppe','Uebung','Saetze_SOLL','Wdh_SOLL','Gewicht_SOLL_kg','RIR_SOLL','Technik','Plan_Notiz','Aktiv','Qualitaetsflags','Planposition_ID'],
+  Trainingsplan_Coach: ['Plan_ID','Woche','Einheit','Wochentag','Einheitsname','Uebung_ID','Position','Muskelgruppe','Uebung','Saetze_SOLL','Wdh_SOLL','Gewicht_SOLL_kg','RIR_SOLL','Technik','Plan_Notiz','Aktiv','Qualitaetsflags','Planposition_ID','Trainingsplan_ID'],
   Trainingssaetze: ['Record_ID','Datum','Woche','Einheit','Uebung_ID','Uebung','Muskelgruppe','Satz_Nr','Gewicht_kg','Wiederholungen','RIR','Notiz','Quelle','Datumstyp','Qualitaetsflags','Aktiv','Volumen_kg','Position','Planposition_ID'],
   Zielvorgaben: ['Woche','Gewicht_SOLL_kg','Kalorien_SOLL','Protein_SOLL_g','Kohlenhydrate_SOLL_g','Fett_SOLL_g','Ballaststoffe_SOLL_g','Feedings_SOLL','Saettigung_SOLL','Schritte_SOLL','Cardio_SOLL_min','Coach_Notizen'],
   Trainingsfeedback: ['Datum','Woche','Einheit','Schlaf_h','Stress','Trainingslust','Session_RIR','Regeneration','Bewertung','Quelle'],

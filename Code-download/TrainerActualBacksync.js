@@ -14,7 +14,7 @@ const TRAINER_ACTUAL_V719=Object.freeze({
   baseline:'V719_TRAINER_ACTUAL_HASH_', last:'V719_TRAINER_ACTUAL_LAST',
   reviewSheet:'Trainer_Istwerte_Abgleich', source:'TRAINER_V719',
   reviewHeaders:['Quellschluessel','Geprueft_am','Woche','Einheit','Position','Uebung','Satz_Nr',
-    'Gewicht_Trainer_kg','Wdh_Trainer','Status','Grund','Trainerblatt','Trainer_Zeile','Plan_ID']
+    'Gewicht_Trainer_kg','Wdh_Trainer','Status','Grund','Trainerblatt','Trainer_Zeile','Trainingsplan_ID']
 });
 
 function trainerActualReadDirty_(planId){
@@ -153,6 +153,8 @@ function trainerActualReviewSheet_(ss){
     sh.getRange(1,1,1,TRAINER_ACTUAL_V719.reviewHeaders.length).setBackground('#17365d').setFontColor('#ffffff').setFontWeight('bold');
     sh.setFrozenRows(1);sh.setFrozenColumns(5);
   }
+  let h=headers_(sh),mi=h.indexOf('Plan_ID');
+  if(mi>=0&&h.indexOf('Trainingsplan_ID')<0)sh.getRange(1,mi+1).setValue('Trainingsplan_ID');
   idColumns_(sh,TRAINER_ACTUAL_V719.reviewHeaders);
   return sh;
 }
@@ -196,7 +198,7 @@ function trainerActualReconcileReview_(ss,processedWeeks,currentConflictRefs,pla
   }
   const rows=sh.getRange(2,1,sh.getLastRow()-1,width).getValues();
   const map=headerMap_(TRAINER_ACTUAL_V719.reviewHeaders);
-  const planCol=map.Plan_ID!==undefined?map.Plan_ID:(map.Trainingsplan_ID!==undefined?map.Trainingsplan_ID:map.Status+1);
+  const planCol=map.Trainingsplan_ID!==undefined?map.Trainingsplan_ID:(map.Plan_ID!==undefined?map.Plan_ID:map.Status+1);
   let changed=false;
   rows.forEach(function(row){
     const week=Number(row[map.Woche]),ref=String(row[map.Quellschluessel]||''),rowPlan=planNormalize_(row[planCol]);
@@ -616,12 +618,13 @@ function trainerActualForwardSafe_(trainer,sh,plans,sets,week,planId,override){
 function trainerActualOpenConflicts_(ss,planId){
   planId=planNormalize_(planId);
   const rows=[];
-  /* trainerActualReviewSheet_ healt fehlende Spalten (idColumns_), statt auf einem
-     Legacy-Blatt ohne Plan_ID still MAIN-Konflikte zu verlieren. */
+  /* trainerActualReviewSheet_ healt fehlende Spalten (idColumns_) und benennt ein
+     Legacy-Plan_ID in Trainingsplan_ID um, statt auf einem Legacy-Blatt ohne
+     Trainingsplan_ID still MAIN-Konflikte zu verlieren. */
   const sh=trainerActualReviewSheet_(ss);
   if(sh.getLastRow()<2)return {rows:rows};
   const map=headerMap_(headers_(sh));
-  const planCol=map.Plan_ID!==undefined?map.Plan_ID:(map.Trainingsplan_ID!==undefined?map.Trainingsplan_ID:map.Status+1);
+  const planCol=map.Trainingsplan_ID!==undefined?map.Trainingsplan_ID:(map.Plan_ID!==undefined?map.Plan_ID:map.Status+1);
   sh.getRange(2,1,sh.getLastRow()-1,sh.getLastColumn()).getValues().forEach(function(r){
     if(String(r[map.Status])!=='KONFLIKT')return;
     if(planNormalize_(r[planCol])!==planId)return;
