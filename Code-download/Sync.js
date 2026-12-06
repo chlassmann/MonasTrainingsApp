@@ -304,14 +304,25 @@ function originalSyncEnsureReadyMarkers_(target, planRows, setRows, weeks, planI
       const appHash=originalSyncHash_([planRows.filter(function(r){return Number(r.Woche)===week;}),(setRows||[]).filter(function(r){return Number(r.Woche)===week;})]);
       appUnchanged=prev[week]===appHash;
     }catch(error){appUnchanged=false;}
-    if(appUnchanged||originalSyncMatchingPlan_(records,planRows,null,week)){
+    // Layout-Nachweis: Die App hat diesen Wochenblock frueher schon synchronisiert, wenn
+    // das Wochenblatt existiert und der WOCHE-Titel an der erwarteten Spalte steht.
+    let layoutOk=false;
+    try{
+      const info=trainerBacksyncSheetForWeek_(target,week,planId);
+      if(info.sheet){
+        const off=(week-info.first)*ORIGINAL_SYNC_V77.WEEK_STRIDE;
+        layoutOk=String(info.sheet.getRange(3,27+off).getDisplayValue()||'').indexOf('WOCHE '+week)>=0;
+      }
+    }catch(error){layoutOk=false;}
+    const formulaOk=props.getProperty(planScopedKey_('SYNC_V715_FORMULA_CHECK_'+first,planId))==='true';
+    if(appUnchanged||layoutOk||formulaOk||originalSyncMatchingPlan_(records,planRows,null,week)){
       props.setProperty(originalSyncReadyKey_(week,planId),'true');
       props.setProperty(originalSyncSourceKey_(week,planId),originalSyncPlanHash_(planRows,week));
       props.setProperty(originalSyncTrainerKey_(week,planId),originalSyncTrainerHash_(records));
       props.deleteProperty(originalSyncConflictKey_(week,planId));
-      out.push({week:week,ready:true,healed:true,reason:appUnchanged?'App-Seite seit letztem Abgleich unveraendert':'Trainerplan entspricht App-Plan'});
+      out.push({week:week,ready:true,healed:true,reason:appUnchanged?'App-Seite seit letztem Abgleich unveraendert':(layoutOk||formulaOk?'Wochenblock bereits frueher synchronisiert':'Trainerplan entspricht App-Plan')});
     }else{
-      out.push({week:week,ready:false,healed:false,reason:reason||'App- und Trainerplan haben sich seit dem letzten Abgleich unabhaengig geaendert; manuelle Pruefung noetig.'});
+      out.push({week:week,ready:false,healed:false,reason:reason||'Trainerblatt ohne App-Sync-Nachweis; zuerst Vorwaertsabgleich ausfuehren.'});
     }
   });
   return out;
