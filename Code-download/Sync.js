@@ -367,12 +367,10 @@ function originalSyncGetSheet_(target,base,first,plan){
   if(first===1)return {sheet:base,created:false};
   const existing=planFindWeekSheet_(target,plan,first);
   if(existing)return {sheet:existing.sheet,created:false};
-  const copy=base.copyTo(target);copy.setName(planWeekSheetName_(plan,first));copy.setTabColor('#28598a');
-  originalSyncResetRecreatedBlock_(first,planId);
-  originalSyncCleanTemplateConstants_(copy);
-  copy.getRange('AJ45').setValue(first);
-  originalSyncEnsureTitles_(copy,first);
-  return {sheet:copy,created:true};
+  /* V8.3: Ein Plan umfasst maximal 10 Wochen (Basis-Tab). Wochenbloecke ab Woche 11
+     werden NICHT mehr automatisch in der Trainerdatei angelegt. Der Trainer legt das
+     Tab manuell an und registriert es als neuen Plan in der App. */
+  throw new Error('Plan '+planId+' hat Wochen ausserhalb 1-10 (Block ab Woche '+first+'). Trainer-Tabs werden nicht mehr automatisch angelegt: Bitte in der Trainerdatei manuell ein neues Tab erstellen, als neuen Plan registrieren (Menue Plan -> "Trainingsplaene aus Trainerdatei importieren") und die betroffenen Wochen dorthin umhaengen (Menue Plan -> "Wochen 11-20 von MAIN auf Ziel-Plan umhaengen").');
 }
 
 function originalSyncSet_(ops,sheet,row,col,value){
