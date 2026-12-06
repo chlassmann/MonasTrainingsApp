@@ -318,42 +318,6 @@ function PLAN_RAUM_AUTO_IMPORT_V729(){
   Logger.log(JSON.stringify(result));return result;
 }
 
-/** Read-only Diagnose: Match-Qualitaet und Ist-Zellen je Nicht-Main-Plan. */
-function PLAN_DEBUG_SYNC_V729(){
-  requireMenuContext_();
-  const ss=installedSpreadsheet_();
-  const targetId=trainerFileId_();
-  const target=SpreadsheetApp.openById(targetId);
-  const planRowsAll=originalSyncIndex_(requireSheet_(ss,'Trainingsplan_Coach'));
-  const setsAll=originalSyncIndex_(requireSheet_(ss,'Trainingssaetze'));
-  const out={at:new Date().toISOString(),plans:[]};
-  plans_(ss).forEach(function(pr){
-    const planId=planNormalize_(pr.Trainingsplan_ID);
-    if(planIsMain_(planId))return;
-    const planRows=planRowsAll.filter(p=>planNormalize_(p.Trainingsplan_ID)===planId);
-    const sets=setsAll.filter(s=>planNormalize_(s.Trainingsplan_ID)===planId);
-    const sheet=planBaseSheet_(target,pr);
-    const slots=originalSyncUnitSlots_(planRows,1,10);
-    const info={planId:planId,code:String(pr.Code||''),tab:sheet.getName(),setRows:sets.length,weeks:[]};
-    [...new Set(planRows.map(p=>Number(p.Woche)))].filter(w=>w>=1&&w<=10).sort((a,b)=>a-b).forEach(function(week){
-      const weekPlan=planRows.filter(p=>Number(p.Woche)===week&&originalSyncActive_(p.Aktiv));
-      const off=(week-1)*ORIGINAL_SYNC_V77.WEEK_STRIDE;
-      const w={week:week,aktiveZeilen:weekPlan.length,zeilen:[]};
-      weekPlan.forEach(function(p){
-        const row=originalSyncPlanRow_(p,slots);
-        const actual=row?originalSyncSetsFor_(sets,p,week,String(p.Einheit)):[];
-        const tabIst=row?{gewicht:String(sheet.getRange(row,40+off).getDisplayValue()||''),wdh:sheet.getRange(row,43+off,1,10).getDisplayValues()[0].map(String)}:null;
-        w.zeilen.push({unit:String(p.Einheit),pos:Number(p.Position),uebung:String(p.Uebung),row:row,saetze:actual.length,tabIst:tabIst});
-      });
-      info.weeks.push(w);
-    });
-    out.plans.push(info);
-  });
-  const json=JSON.stringify(out);
-  Logger.log(json);
-  return json;
-}
-
 /** V7.29.18: Reparatur nach dem Blatt-Routing-Bug (planIsMain_ pruefte Plan_ID statt
  * Trainingsplan_ID): Nicht-Main-Plaene wurden auf MAIN-Vorlagenblaetter geroutet.
  * Entfernt die dadurch falsch erzeugten Daten je Nicht-Main-Plan:
