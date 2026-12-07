@@ -100,11 +100,6 @@ function satzId_(exerciseId,satzNr){
   return e+ID_SCHEMA_V8.SEP+n;
 }
 
-/** Satz-ID direkt aus Session-ID + Uebungsname + Satz-Nr. */
-function satzIdForSession_(sessionId,uebung,satzNr){
-  return satzId_(exerciseId_(sessionId,uebung),satzNr);
-}
-
 /** V8.1: Uebungs-Segment der Satz-ID auf Basis der Plan_ID (eindeutig pro Planzeile).
  *  Kommt dieselbe Uebung mehrfach in einer Einheit vor (z. B. zwei schwere Saetze + Finisher),
  *  kollidieren Satz-IDs auf Uebungsnamen-Basis — die Plan_ID trennt die Vorkommen sauber.
@@ -183,127 +178,7 @@ function upsertByIdRev_(ss,sheetName,idCol,id,fields){
   return {id:String(id),rev:(Number(rows[idx][map.Rev])||0)+1,created:false};
 }
 
-/** V8.0-ID Migration (Menü): stellt den Datenbestand auf das komposite ID-Schema um.
- *  - Sessions: Legacy-ID -> <PLAN>_<woche>_<PLAN>_<einheit>. Duplikate pro Slot (gleiche
- *    Woche+Einheit+Plan) werden fusioniert: Keeper = IN_BEARBEITUNG bzw. zuletzt aktualisiert,
- *    Rev = Anzahl fusionierter Zeilen, uebrige Zeilen werden geloescht.
- *  - Saetze: Record_ID -> <Session>_<UebungsSlug>_<SatzNr>, Session_ID wird mit umgehaengt.
- *    Kollidieren mehrere alte Saetze auf dieselbe Satz-ID, bleibt der neueste aktiv
- *    (Rev = Gruppenstaerke, Flag ERSETZT_V8_MIGRATION), die uebrigen werden geloescht.
- *  - Trainingsfeedback + Uebungsvideos: Session_ID wird mit umgehaengt.
- *  - Saetze ohne Session_ID (Legacy/Import) bleiben unveraendert (opaque).
- * Idempotent: Bereits migrierte IDs (Session level 4, Satz level 6) werden nicht erneut angefasst. */
-function MIGRATE_IDS_V8(){
-  requireMenuContext_();
-  const ss=installedSpreadsheet_();
-  return withLock_(function(){
-    ensureSessionStructure_(ss);
-    const report={sessions:{gelesen:0,umgestellt:0,fusioniert:0,uebersprungen:[]},saetze:{gelesen:0,umgestellt:0,fusioniert:0,orphan:0,uebersprungen:[]},feedback:0,videos:0};
-    // --- 1) Sessions umstellen + Duplikate fusionieren ---
-    const sh=requireSheet_(ss,'Trainingssessions');
-    idColumns_(sh,['Rev']);
-    let h=headers_(sh),map=headerMap_(h);
-    let srows=sh.getLastRow()>1?sh.getRange(2,1,sh.getLastRow()-1,h.length).getValues():[];
-    const sessionIdMap={},groups=new Map();
-    srows.forEach(function(r,i){
-      report.sessions.gelesen++;
-      const old=String(r[map.Session_ID]||'');
-      if(parseCompositeId_(old).level===4){sessionIdMap[old]=old;return;} // bereits migriert
-      let nid;
-      try{nid=sessionId_(planCodeOf_(ss,planNormalize_(r[map.Trainingsplan_ID])),Number(r[map.Woche]),String(r[map.Einheit]));}
-      catch(e){report.sessions.uebersprungen.push({id:old,woche:r[map.Woche],einheit:r[map.Einheit],grund:String(e.message)});return;}
-      sessionIdMap[old]=nid;
-      if(!groups.has(nid))groups.set(nid,[]);
-      groups.get(nid).push(i);
-    });
-    const sessionDirty=[],deleteSessionRows=[];
-    groups.forEach(function(idxs,nid){
-      if(idxs.length===1){
-        const i=idxs[0];srows[i][map.Session_ID]=nid;srows[i][map.Rev]=1;sessionDirty.push(i);report.sessions.umgestellt++;
-        return;
-      }
-      let keeper=idxs[0];
-      idxs.forEach(function(i){if(String(srows[i][map.Status])==='IN_BEARBEITUNG'&&String(srows[keeper][map.Status])!=='IN_BEARBEITUNG')keeper=i;});
-      idxs.forEach(function(i){if(i!==keeper)deleteSessionRows.push(i);});
-      srows[keeper][map.Session_ID]=nid;srows[keeper][map.Rev]=idxs.length;
-      sessionDirty.push(keeper);
-      report.sessions.umgestellt++;report.sessions.fusioniert+=idxs.length-1;
-    });
-    writeChangedBlocks_(sh,2,srows,sessionDirty);
-    for(let k=deleteSessionRows.length-1;k>=0;k--)sh.deleteRows(deleteSessionRows[k]+2,1);
-    // --- 2) Saetze umstellen ---
-    const zs=requireSheet_(ss,'Trainingssaetze');
-    idColumns_(zs,['Rev','Request_ID']);
-    h=headers_(zs);map=headerMap_(h);
-    const zrows=zs.getLastRow()>1?zs.getRange(2,1,zs.getLastRow()-1,h.length).getValues():[];
-    const setGroups=new Map();
-    const setDirty=[];
-    const knownSlots=new Set(Object.keys(sessionIdMap).map(function(k){return sessionIdMap[k];}));
-    zrows.forEach(function(r,i){
-      report.saetze.gelesen++;
-      const oldRec=String(r[map.Record_ID]||''),oldSess=String(r[map.Session_ID]||'');
-      if(!oldSess){report.saetze.orphan++;return;} // Legacy ohne Session bleibt opaque
-      let nid=sessionIdMap[oldSess];
-      if(!nid){
-        // Fallback: Slot ueber eigene Woche/Einheit/Plan, falls dafuer eine Session existiert
-        // (z. B. Saetze, deren TR719-Import-Session als Zeile nicht mehr existiert).
-        try{
-          const fb=sessionId_(planCodeOf_(ss,planNormalize_(r[map.Trainingsplan_ID])),Number(r[map.Woche]),String(r[map.Einheit]));
-          if(knownSlots.has(fb))nid=fb;
-        }catch(e){}
-      }
-      if(!nid){report.saetze.orphan++;return;}      // keine Session gefunden
-      let newRec;
-      try{newRec=satzIdForSession_(nid,String(r[map.Uebung]),Number(r[map.Satz_Nr]));}
-      catch(e){report.saetze.uebersprungen.push({id:oldRec,grund:String(e.message)});return;}
-      if(oldRec===newRec&&String(r[map.Session_ID])===nid){if(!(Number(r[map.Rev])>0)){r[map.Rev]=1;setDirty.push(i);}return;} // bereits migriert
-      r[map.Session_ID]=nid;r[map.Record_ID]=newRec;r[map.Rev]=1;
-      setDirty.push(i);report.saetze.umgestellt++;
-      if(!setGroups.has(newRec))setGroups.set(newRec,[]);
-      setGroups.get(newRec).push(i);
-    });
-    // Satz-Kollisionen (gleiche Satz-ID aus fusionierten Sessions/Duplikaten): neueste Zeile bleibt aktiv.
-    const deleteSetRows=[];
-    setGroups.forEach(function(idxs,newRec){
-      if(idxs.length<2)return;
-      let keeper=idxs[0];
-      idxs.forEach(function(i){
-        const a=v5Bool_(zrows[i][map.Aktiv]),b=v5Bool_(zrows[keeper][map.Aktiv]);
-        if(a&&!b){keeper=i;return;}
-        if(a===b){const da=new Date(zrows[i][map.Datum]).getTime(),db=new Date(zrows[keeper][map.Datum]).getTime();if(da>db)keeper=i;}
-      });
-      idxs.forEach(function(i){if(i!==keeper)deleteSetRows.push(i);});
-      zrows[keeper][map.Rev]=idxs.length;
-      zrows[keeper][map.Qualitaetsflags]=(String(zrows[keeper][map.Qualitaetsflags]||'')?String(zrows[keeper][map.Qualitaetsflags])+' | ':'')+'ERSETZT_V8_MIGRATION';
-      if(setDirty.indexOf(keeper)<0)setDirty.push(keeper);
-      report.saetze.fusioniert+=idxs.length-1;
-    });
-    writeChangedBlocks_(zs,2,zrows,setDirty);
-    for(let k=deleteSetRows.length-1;k>=0;k--)zs.deleteRows(deleteSetRows[k]+2,1);
-    // --- 3) Feedback + Videos: Session_ID umhaengen ---
-    [['Trainingsfeedback','feedback'],['Uebungsvideos','videos']].forEach(function(pair){
-      const name=pair[0],key=pair[1];
-      const sheet=ss.getSheetByName(name);
-      if(!sheet)return;
-      const hh=headers_(sheet),mm=headerMap_(hh);
-      if(mm.Session_ID===undefined)return;
-      const rows=sheet.getLastRow()>1?sheet.getRange(2,1,sheet.getLastRow()-1,hh.length).getValues():[];
-      const dirty=[];
-      rows.forEach(function(r,i){
-        const old=String(r[mm.Session_ID]||'');
-        if(old&&sessionIdMap[old]&&sessionIdMap[old]!==old){r[mm.Session_ID]=sessionIdMap[old];dirty.push(i);report[key]++;}
-      });
-      writeChangedBlocks_(sheet,2,rows,dirty);
-    });
-    markReportsDirty_(true);
-    syncFormUnitChoicesSafe_();
-    logRuntime_('INFO','ID_MIGRATION_V8',report);
-    Logger.log(JSON.stringify(report));
-    return report;
-  });
-}
-
-/** V8.3: Bereinigt den Legacy-Altbestand nach MIGRATE_IDS_V8. Deaktiviert alle aktiven
+/** V8.3: Bereinigt den Legacy-Altbestand nach der ID-Migration. Deaktiviert alle aktiven
  *  Trainingssaetze, die noch keine komposite Session-/Satz-ID tragen (Orphan-Sets ohne
  *  Session_ID, TR719-/UUID-Record_IDs). Idempotent; Zeilen bleiben als Datensatz erhalten
  *  (Aktiv=false, Flag BEREINIGT_V83_LEGACY) und zaehlen nicht mehr in Historie/Volumen. */
