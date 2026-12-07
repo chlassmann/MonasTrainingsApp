@@ -52,7 +52,8 @@ function onOpen() {
     .addItem('Diagnose: Sync-Sperre aufheben (abgeschlossene App-Session ist führend)', 'RESOLVE_SYNC_CONFLICTS_UI_V81')
     .addItem('Diagnose: Trotz Konflikt synchronisieren', 'SYNC_CONFLICT_OVERRIDE_UI_V81')
     .addItem('Diagnose: Blätter und Pläne in Trainerdatei prüfen', 'VERIFY_TRAINER_LAYOUT_V715')
-    .addItem('Diagnose: Wiederholungen als Text prüfen und reparieren', 'REPARIERE_WIEDERHOLUNGEN_TEXT_V717'));
+    .addItem('Diagnose: Wiederholungen als Text prüfen und reparieren', 'REPARIERE_WIEDERHOLUNGEN_TEXT_V717')
+    .addItem('Bereinigen: Legacy-/Orphan-Sätze deaktivieren (V8.3)', 'BEREINIGE_LEGACY_IDS_V83'));
 
   menu.addSubMenu(ui.createMenu('Formulare & Automatisierung')
     .addItem('Aktualisierung bei neuen Einträgen aktivieren', 'ENABLE_EVENT_UPDATES_V713')
