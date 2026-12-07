@@ -177,36 +177,3 @@ function upsertByIdRev_(ss,sheetName,idCol,id,fields){
   sh.getRange(idx+2,1,1,h.length).setValues([row]);
   return {id:String(id),rev:(Number(rows[idx][map.Rev])||0)+1,created:false};
 }
-
-/** V8.3: Bereinigt den Legacy-Altbestand nach der ID-Migration. Deaktiviert alle aktiven
- *  Trainingssaetze, die noch keine komposite Session-/Satz-ID tragen (Orphan-Sets ohne
- *  Session_ID, TR719-/UUID-Record_IDs). Idempotent; Zeilen bleiben als Datensatz erhalten
- *  (Aktiv=false, Flag BEREINIGT_V83_LEGACY) und zaehlen nicht mehr in Historie/Volumen. */
-function BEREINIGE_LEGACY_IDS_V83(){
-  requireMenuContext_();
-  const ss=installedSpreadsheet_();
-  return withLock_(function(){
-    const sh=requireSheet_(ss,'Trainingssaetze'),h=headers_(sh),map=headerMap_(h);
-    const report={gelesen:0,bereinigt:0,bereitsInaktiv:0};
-    if(sh.getLastRow()<2){logRuntime_('INFO','LEGACY_CLEANUP_V83',report);return report;}
-    const rows=sh.getRange(2,1,sh.getLastRow()-1,h.length).getValues();
-    const dirty=[];
-    rows.forEach(function(r,i){
-      report.gelesen++;
-      if(!v5Bool_(r[map.Aktiv])){report.bereitsInaktiv++;return;}
-      const sess=String(r[map.Session_ID]||'').trim(),rec=String(r[map.Record_ID]||'');
-      if(isCompositeId_(sess)&&parseCompositeId_(sess).level===4&&parseCompositeId_(rec).level===6)return;
-      r[map.Aktiv]=false;
-      r[map.Qualitaetsflags]=(String(r[map.Qualitaetsflags]||'')?String(r[map.Qualitaetsflags])+' | ':'')+'BEREINIGT_V83_LEGACY';
-      dirty.push(i);
-      report.bereinigt++;
-    });
-    if(dirty.length){
-      dirty.forEach(function(i){sh.getRange(i+2,1,1,h.length).setValues([rows[i]]);});
-      markReportsDirty_(true);
-    }
-    logRuntime_('INFO','LEGACY_CLEANUP_V83',report);
-    Logger.log(JSON.stringify(report));
-    return report;
-  });
-}
