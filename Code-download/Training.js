@@ -381,8 +381,7 @@ function saveExerciseV51(payload){
          !samePlanPosition_({Position:r[map.Position],Uebung_ID:r[map.Uebung_ID],Planposition_ID:r[map.Planposition_ID],Trainingsplan_ID:r[map.Trainingsplan_ID]},plan)||
          String(r[map.Uebung_ID])!==String(plan.Uebung_ID))return;
       const matchingSession=String(r[map.Session_ID]||'')===sessionIdStr;
-      const legacy=String(r[map.Quelle])==='WEBAPP'&&!r[map.Session_ID];
-      if(matchingSession||legacy)candidates.push({index:i+2,flag:String(r[map.Qualitaetsflags]||'')});
+      if(matchingSession)candidates.push({index:i+2,flag:String(r[map.Qualitaetsflags]||'')});
     });
     // V8.0-ID: Overwrite pro Satz-ID — ID bleibt gleich, Rev+1; identische Werte auf aktivem Satz = idempotent (kein Rev).
     const ownById={};own.forEach(function(o){ownById[String(o.expected.Record_ID)]=o;});

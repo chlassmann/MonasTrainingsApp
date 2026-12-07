@@ -36,8 +36,18 @@ function trainerActualStoreDirty_(weeks,planId){
   });
 }
 function trainerActualConflictMap_(){
-  try{return JSON.parse(PropertiesService.getScriptProperties().getProperty(TRAINER_ACTUAL_V719.conflicts)||'{}');}
+  const p=PropertiesService.getScriptProperties();
+  let map;
+  try{map=JSON.parse(p.getProperty(TRAINER_ACTUAL_V719.conflicts)||'{}');}
   catch(e){return {};}
+  /* V8.3: Legacy-Keys ohne '|' werden direkt beim Lesen entfernt und persistiert
+     (statt erst beim naechsten Reconcile von MAIN). */
+  const cleaned={};let dropped=0;
+  Object.keys(map).forEach(function(k){
+    if(String(k).indexOf('|')>=0)cleaned[k]=map[k];else dropped++;
+  });
+  if(dropped)p.setProperty(TRAINER_ACTUAL_V719.conflicts,JSON.stringify(cleaned));
+  return cleaned;
 }
 function trainerActualBlockedWeeks_(planId){
   planId=planNormalize_(planId);
@@ -81,7 +91,7 @@ function trainerActualHex_(value){
   return bytes.map(b=>('0'+(b&255).toString(16)).slice(-2)).join('').slice(0,24);
 }
 function trainerActualSourcePrefix_(trainerId,week,unit,position,setNr,planpositionId){
-  return 'TR719-'+trainerActualHex_([trainerId,week,unit,position,setNr,planpositionId||''].join('|'))+'-';
+  return 'V719-'+trainerActualHex_([trainerId,week,unit,position,setNr,planpositionId||''].join('|'))+'-';
 }
 /** Pure: parse the coach's 2-row weight groups with at most 10 reps per group. */
 function trainerActualParsePosition_(weightAndReps,expected){
@@ -156,6 +166,13 @@ function trainerActualReviewSheet_(ss){
   let h=headers_(sh),mi=h.indexOf('Plan_ID');
   if(mi>=0&&h.indexOf('Trainingsplan_ID')<0)sh.getRange(1,mi+1).setValue('Trainingsplan_ID');
   idColumns_(sh,TRAINER_ACTUAL_V719.reviewHeaders);
+  /* V8.3: Legacy-Quellschluessel 'TR719-…' auf 'V719-…' umschreiben, damit bestehende
+     Pruefblatt-Zeilen weiter matchen (kein Neuaufbau mit doppelten Zeilen). */
+  if(sh.getLastRow()>1){
+    const refs=sh.getRange(2,1,sh.getLastRow()-1,1).getValues(),dirty=[];
+    refs.forEach(function(r,i){const v=String(r[0]||'');if(v.indexOf('TR719-')===0){refs[i][0]='V719-'+v.slice(6);dirty.push(i);}});
+    if(dirty.length)dirty.forEach(function(i){sh.getRange(i+2,1,1,1).setValue(refs[i][0]);});
+  }
   return sh;
 }
 function trainerActualWriteReview_(ss,items){
