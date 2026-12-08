@@ -225,7 +225,11 @@ function planMoveAnalyze_(ss,sourceId,fromWeek,toWeek,targetId,offset){
       source:x,target:target,create:!target&&movedUnits.has(key)});
   });
   const statusHits=statusRows.filter(function(r){return samePlan(r,sourceId)&&inRange(r.Woche);}).map(function(r){return r.__row;});
-  return {planRows:planRows,setRows:setRows,sessionRows:sessionRows,targetCode:targetCode,targetTemplateTab:targetTemplateTab,
+  const inactiveCounts={plan:0,sets:0,sessions:0};
+  planRows.forEach(function(p){if(samePlan(p,sourceId)&&!originalSyncActive_(p.Aktiv)&&inRange(p.Woche))inactiveCounts.plan++;});
+  setRows.forEach(function(s){if(samePlan(s,sourceId)&&!originalSyncActive_(s.Aktiv)&&inRange(s.Woche))inactiveCounts.sets++;});
+  sessionRows.forEach(function(x){if(samePlan(x,sourceId)&&inRange(x.Woche)&&String(x.Status||'')!=='UMGEHAENGT_V83')inactiveCounts.sessions++;});
+  return {inactiveCounts:inactiveCounts,planRows:planRows,setRows:setRows,sessionRows:sessionRows,targetCode:targetCode,targetTemplateTab:targetTemplateTab,
     planMoves:planMoves,planDupes:planDupes,setMoves:setMoves,setDupes:setDupes,sessions:sessions,statusHits:statusHits,
     weeks:[...new Set([].concat(planMoves,planDupes).map(function(e){return e.week;}).concat(setMoves.map(function(e){return e.week;})).concat(setDupes.map(function(e){return e.week;})).concat(sessions.map(function(e){return e.week;})))].sort(function(a,b){return a-b;})};
 }
@@ -249,7 +253,9 @@ function PLAN_MOVE_WEEKS_V83(){
   const offset=targetFrom-fromWeek;
   const a=planMoveAnalyze_(ss,sourceId,fromWeek,toWeek,targetId,offset);
   if(!a.planMoves.length&&!a.planDupes.length&&!a.setMoves.length&&!a.setDupes.length&&!a.sessions.length)
-    throw new Error('Keine aktiven Zeilen des Plans '+sourceId+' in den Wochen '+fromWeek+'-'+toWeek+' gefunden.');
+    throw new Error('Keine aktiven Zeilen des Plans '+sourceId+' in den Wochen '+fromWeek+'-'+toWeek+' gefunden. '+
+      'Inaktive/verbleibende Reste in dem Bereich: '+a.inactiveCounts.plan+' Planzeilen, '+a.inactiveCounts.sets+' Saetze, '+
+      a.inactiveCounts.sessions+' Sessions. Inaktive Planzeilen und Saetze blockieren den Abgleich nicht; offene Sessions ggf. manuell pruefen (Plan -> Sessions oeffnen).');
   const nameMismatches=[].concat(a.planMoves,a.planDupes).filter(function(e){return !e.nameMatches;}).length;
   const summary='Vorschau (nichts geschrieben):\n\n'+
     'Planzeilen: '+a.planDupes.length+' Dublikate deaktivieren, '+a.planMoves.length+' umhaengen'+
