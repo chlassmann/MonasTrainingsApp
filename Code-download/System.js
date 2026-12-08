@@ -12,6 +12,7 @@ function onOpen() {
     .addItem('Existierenden Plan-Tab registrieren', 'PLAN_ANLEGEN_V729')
     .addItem('Trainingspläne aus Trainerdatei importieren', 'PLAN_RAUM_AUTO_IMPORT_V729')
     .addItem('Trainingspläne anzeigen', 'PLAN_LISTE_V729')
+    .addItem('Wochen auf anderen Plan umhängen', 'PLAN_MOVE_WEEKS_V83')
     .addItem('Neue Übung hinzufügen', 'UI_PLAN_ADD_V63')
     .addItem('Neue Einheit anlegen', 'UI_UNIT_ADD_V63')
     .addItem('Trainingswoche kopieren', 'UI_WEEK_COPY_V63')

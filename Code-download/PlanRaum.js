@@ -137,6 +137,288 @@ function PLAN_ANLEGEN_V729(){
   return {status:'REGISTRIERT',code:code,label:label,templateTab:tab};
 }
 
+/* V8.3: Wochen eines Plans auf einen anderen Plan umhaengen (kontrollierte Bereinigung von
+   Dubletten, die entstehen, wenn ein Trainer-Wochenblock zunaechst als MAIN importiert und
+   der Inhalt spaeter als eigener Plan registriert wurde, z. B. MAIN Wochen 11-16 -> FORTSETZUNG).
+   Existiert im Ziel-Plan bereits die passende Planzeile, gilt der Quell-Eintrag als Dublikat
+   und wird nur deaktiviert (Swaetzen und Sessions behalten ihre Ziel-IDs). Fehlt die Zielzeile,
+   wird die Quellzeile remappt (Trainingsplan_ID + Woche, Satz-/Session-IDs neu aufgebaut).
+   Sperren-/Baseline-Marker der betroffenen Wochen werden mit aufgeraeumt. */
+function planMoveResolvePlan_(plansList,input){
+  const raw=String(input==null?'':input).trim();
+  if(!raw)return PLAN_RAUM_V729.MAIN;
+  const norm=planNormalize_(raw);
+  const hit=plansList.find(function(p){
+    return planNormalize_(p.Trainingsplan_ID)===norm||
+      String(p.Code||'').trim().toUpperCase()===raw.toUpperCase()||
+      String(p.Bezeichnung||'').trim()===raw;
+  });
+  if(!hit)throw new Error('Plan nicht gefunden (Registry-ID, Code oder Bezeichnung): '+raw);
+  return planNormalize_(hit.Trainingsplan_ID);
+}
+
+function planMoveFlag_(flags,flag){
+  const s=String(flags==null?'':flags).trim();
+  return (s?s+' | ':'')+flag;
+}
+
+function planMoveTargetPlanRow_(planRows,targetId,mappedWeek,unit,position){
+  return planRows.find(function(p){
+    return planNormalize_(p.Trainingsplan_ID)===targetId&&originalSyncActive_(p.Aktiv)&&
+      Number(p.Woche)===mappedWeek&&String(p.Einheit)===String(unit)&&Number(p.Position)===Number(position);
+  })||null;
+}
+
+function planMoveAnalyze_(ss,sourceId,fromWeek,toWeek,targetId,offset){
+  const planRows=readObjects_(ss,'Trainingsplan_Coach',true);
+  const setRows=readObjects_(ss,'Trainingssaetze',true);
+  const sessionRows=readObjects_(ss,'Trainingssessions',true);
+  const statusRows=(function(){try{return readObjects_(ss,'Trainingsstatus',true);}catch(e){return [];}})();
+  const samePlan=function(row,id){return planNormalize_(row.Trainingsplan_ID)===planNormalize_(id);};
+  const inRange=function(w){const n=Number(w);return Number.isInteger(n)&&n>=fromWeek&&n<=toWeek;};
+  const targetCode=planCodeOf_(ss,targetId);
+  const targetTemplateTab=(plans_(ss).find(function(p){return planNormalize_(p.Trainingsplan_ID)===targetId;})||{}).Template_Tab||'';
+  const targetSessionsByWeekUnit=new Map();
+  sessionRows.forEach(function(s){
+    if(!samePlan(s,targetId))return;
+    const key=Number(s.Woche)+'|'+String(s.Einheit);
+    if(!targetSessionsByWeekUnit.has(key))targetSessionsByWeekUnit.set(key,s);
+  });
+  const targetSetsBySlot=new Set();
+  setRows.forEach(function(s){
+    if(!samePlan(s,targetId)||!originalSyncActive_(s.Aktiv))return;
+    targetSetsBySlot.add(Number(s.Woche)+'|'+String(s.Einheit)+'|'+Number(s.Position)+'|'+Number(s.Satz_Nr));
+  });
+  const planMoves=[],planDupes=[],setMoves=[],setDupes=[],sessions=[];
+  planRows.forEach(function(p){
+    if(!samePlan(p,sourceId)||!originalSyncActive_(p.Aktiv)||!inRange(p.Woche))return;
+    const mapped=Number(p.Woche)+offset;
+    if(mapped<1)throw new Error('Zielwoche '+mapped+' ungueltig fuer Woche '+p.Woche+' (Offset '+offset+').');
+    const target=planMoveTargetPlanRow_(planRows,targetId,mapped,String(p.Einheit),Number(p.Position));
+    const entry={row:p.__row,week:Number(p.Woche),mapped:mapped,unit:String(p.Einheit),position:Number(p.Position),
+      uebung:String(p.Uebung||''),targetPlanId:String(target?target.Plan_ID:''),nameMatches:!target||trainerBacksyncNameKey_(target.Uebung)===trainerBacksyncNameKey_(p.Uebung)};
+    if(target)planDupes.push(entry);else planMoves.push(entry);
+  });
+  const movedUnits=new Set();
+  setRows.forEach(function(s){
+    if(!samePlan(s,sourceId)||!originalSyncActive_(s.Aktiv)||!inRange(s.Woche))return;
+    const mapped=Number(s.Woche)+offset;
+    const unit=String(s.Einheit),satz=Number(s.Satz_Nr);
+    const slot=mapped+'|'+unit+'|'+Number(s.Position)+'|'+satz;
+    const targetPlan=planMoveTargetPlanRow_(planRows,targetId,mapped,unit,Number(s.Position));
+    const sourceSession=sessionRows.find(function(x){return samePlan(x,sourceId)&&Number(x.Woche)===Number(s.Woche)&&String(x.Einheit)===unit;})||null;
+    const entry={row:s.__row,week:Number(s.Woche),mapped:mapped,unit:unit,position:Number(s.Position),satz:satz,
+      recordId:String(s.Record_ID||''),source:s,targetPlan:targetPlan,sourceSession:sourceSession};
+    if(targetSetsBySlot.has(slot)){
+      setDupes.push(entry);
+      return;
+    }
+    setMoves.push(entry);
+    movedUnits.add(mapped+'|'+unit);
+  });
+  sessionRows.forEach(function(x){
+    if(!samePlan(x,sourceId)||!inRange(x.Woche))return;
+    const mapped=Number(x.Woche)+offset;
+    const key=mapped+'|'+String(x.Einheit);
+    const target=targetSessionsByWeekUnit.get(key)||null;
+    sessions.push({row:x.__row,week:Number(x.Woche),mapped:mapped,unit:String(x.Einheit),status:String(x.Status||''),
+      source:x,target:target,create:!target&&movedUnits.has(key)});
+  });
+  const statusHits=statusRows.filter(function(r){return samePlan(r,sourceId)&&inRange(r.Woche);}).map(function(r){return r.__row;});
+  return {planRows:planRows,setRows:setRows,sessionRows:sessionRows,targetCode:targetCode,targetTemplateTab:targetTemplateTab,
+    planMoves:planMoves,planDupes:planDupes,setMoves:setMoves,setDupes:setDupes,sessions:sessions,statusHits:statusHits,
+    weeks:[...new Set([].concat(planMoves,planDupes).map(function(e){return e.week;}).concat(setMoves.map(function(e){return e.week;})).concat(setDupes.map(function(e){return e.week;})).concat(sessions.map(function(e){return e.week;})))].sort(function(a,b){return a-b;})};
+}
+
+function PLAN_MOVE_WEEKS_V83(){
+  requireMenuContext_();
+  const ui=SpreadsheetApp.getUi();
+  ui.alert('Wochen auf anderen Plan umhaengen',
+    'Verschiebt Wochen eines Quell-Plans auf einen Ziel-Plan oder deaktiviert Quell-Duplikate, '+
+    'wenn der Ziel-Plan die Woche bereits enthaelt. Anwendung: MAIN-Wochen, die aus einem '+
+    'Wochenblock-Tab (z. B. "Trainingsplan- Woche 11-20") importiert wurden, auf den dort '+
+    'registrierten Folge-Plan umhaengen. Zuerst erscheint eine Vorschau.',ui.ButtonSet.OK);
+  const ss=installedSpreadsheet_();
+  const plansList=plans_(ss);
+  const sourceId=planMoveResolvePlan_(plansList,uiPrompt_('Quell-Plan (Registry-ID oder Code; leer = MAIN)','MAIN'));
+  const fromWeek=uiNum_('Erste Quell-Woche',1);
+  const toWeek=uiNum_('Letzte Quell-Woche',fromWeek);
+  const targetId=planMoveResolvePlan_(plansList,uiPrompt_('Ziel-Plan (Registry-ID oder Code)','FORTSETZUNG'));
+  if(planNormalize_(targetId)===planNormalize_(sourceId))throw new Error('Quell- und Ziel-Plan sind identisch.');
+  const targetFrom=uiNum_('Ziel-Startwoche: Die Quell-Woche '+fromWeek+' wird zu dieser Woche im Ziel-Plan',1);
+  const offset=targetFrom-fromWeek;
+  const a=planMoveAnalyze_(ss,sourceId,fromWeek,toWeek,targetId,offset);
+  if(!a.planMoves.length&&!a.planDupes.length&&!a.setMoves.length&&!a.setDupes.length&&!a.sessions.length)
+    throw new Error('Keine aktiven Zeilen des Plans '+sourceId+' in den Wochen '+fromWeek+'-'+toWeek+' gefunden.');
+  const nameMismatches=[].concat(a.planMoves,a.planDupes).filter(function(e){return !e.nameMatches;}).length;
+  const summary='Vorschau (nichts geschrieben):\n\n'+
+    'Planzeilen: '+a.planDupes.length+' Dublikate deaktivieren, '+a.planMoves.length+' umhaengen'+
+    (nameMismatches?' ('+nameMismatches+' mit abweichendem Uebungsnamen!)':'')+'\n'+
+    'Saetze: '+a.setDupes.length+' Dublikate deaktivieren, '+a.setMoves.length+' umhaengen\n'+
+    'Sessions: '+a.sessions.filter(function(s){return s.create;}).length+' im Ziel anlegen, '+a.sessions.length+' Quell-Sessions abschliessen\n'+
+    'Statuszeilen markiert: '+a.statusHits.length+'\n'+
+    'Betroffene Wochen: '+(a.weeks.join(', ')||'keine');
+  if(ui.alert('Wochen umhaengen?',summary,ui.ButtonSet.YES_NO)!==ui.Button.YES)
+    throw new Error('Abgebrochen: Es wurde nichts veraendert.');
+  const result=planMoveApply_(ss,sourceId,targetId,offset,a);
+  Logger.log(JSON.stringify(result));
+  ui.alert('Umhaengen abgeschlossen',
+    'Planzeilen: '+result.planDeactivated+' deaktiviert, '+result.planMoved+' umgehaengt\n'+
+    'Saetze: '+result.setsDeactivated+' deaktiviert, '+result.setsMoved+' umgehaengt\n'+
+    'Sessions: '+result.sessionsCreated+' angelegt, '+result.sessionsMarked+' markiert\n'+
+    'Pruefblatt-Zeilen: '+result.reviewMarked+' | Marker aufgeraeumt: '+result.markersCleaned+"\n"+
+    (result.notes.length?'Hinweise:\n'+result.notes.slice(0,10).join('\n'):''),ui.ButtonSet.OK);
+  return result;
+}
+
+function planMoveApply_(ss,sourceId,targetId,offset,a){
+  const notes=[];
+  const planSheet=requireSheet_(ss,'Trainingsplan_Coach');
+  const setSheet=requireSheet_(ss,'Trainingssaetze');
+  const sessionSheet=requireSheet_(ss,'Trainingssessions');
+  const planCol=headerMap_(headers_(planSheet)),setCol=headerMap_(headers_(setSheet)),sessionCol=headerMap_(headers_(sessionSheet));
+  let planDeactivated=0,planMoved=0;
+  a.planDupes.forEach(function(e){
+    if(!e.nameMatches)notes.push('W'+e.week+' '+e.unit+' P'+e.position+': Ziel-Uebung weicht ab ("'+e.uebung+'") - Dublikat deaktiviert, Ziel pruefen.');
+    planSheet.getRange(e.row,planCol.Aktiv+1).setValue(false);
+    planSheet.getRange(e.row,planCol.Qualitaetsflags+1).setValue(planMoveFlag_(a.planRows.find(function(p){return p.__row===e.row;}).Qualitaetsflags,'V83_DUPLIKAT_DEAKTIVIERT'));
+    planDeactivated++;
+  });
+  a.planMoves.forEach(function(e){
+    planSheet.getRange(e.row,planCol.Trainingsplan_ID+1).setValue(targetId);
+    planSheet.getRange(e.row,planCol.Woche+1).setValue(e.mapped);
+    planSheet.getRange(e.row,planCol.Qualitaetsflags+1).setValue(planMoveFlag_(a.planRows.find(function(p){return p.__row===e.row;}).Qualitaetsflags,'V83_UMGEHAENGT'));
+    planMoved++;
+  });
+  const sessionIds=new Map();
+  a.sessions.forEach(function(s){
+    if(s.target)sessionIds.set(s.week+'|'+s.unit,String(s.target.Session_ID||''));
+  });
+  a.sessions.filter(function(s){return s.create;}).forEach(function(s){
+    const id=sessionId_(a.targetCode,s.mapped,s.unit);
+    if(sessionSheet.getLastRow()>1&&sessionSheet.getRange(2,1,sessionSheet.getLastRow()-1,1).getValues().some(function(r){return String(r[0])===id;}))
+      throw new Error('Session '+id+' existiert bereits im Ziel-Plan; Import abgebrochen. Bitte manuell pruefen.');
+    const o=Object.assign({},s.source);
+    o.Session_ID=id;o.Rev=1;o.Trainingsplan_ID=targetId;o.Woche=s.mapped;
+    o.Trainer_Plantab=a.targetTemplateTab;o.Aktualisiert=new Date();
+    if(!o.Beginn)o.Beginn=new Date();
+    appendObjects_(ss,'Trainingssessions',[o]);
+    sessionIds.set(s.week+'|'+s.unit,id);
+  });
+  const newSets=[];
+  a.setMoves.forEach(function(e){
+    let sessionId=sessionIds.get(e.week+'|'+e.unit)||'';
+    if(!sessionId){sessionId=sessionId_(a.targetCode,e.mapped,e.unit);sessionIds.set(e.week+'|'+e.unit,sessionId);}
+    const o=Object.assign({},e.source);
+    o.Trainingsplan_ID=targetId;o.Woche=e.mapped;o.Session_ID=sessionId;
+    if(e.targetPlan){o.Uebung_ID=String(e.targetPlan.Uebung_ID||e.source.Uebung_ID);o.Planposition_ID=String(e.targetPlan.Planposition_ID||e.targetPlan.Plan_ID||'');}
+    o.Qualitaetsflags=planMoveFlag_(e.source.Qualitaetsflags,'V83_UMGEHAENGT');
+    o.Aktiv=true;
+    o.Record_ID=isCompositeId_(e.recordId)&&e.targetPlan?
+      satzIdForPlanRow_(sessionId,e.targetPlan,e.satz):
+      (isCompositeId_(e.recordId)?satzId_(exerciseId_(sessionId,satzExerciseSegment_(e.targetPlan||e.source)),e.satz):'MV83-'+Utilities.getUuid());
+    newSets.push(o);
+  });
+  let setsDeactivated=0,setsMoved=0;
+  a.setMoves.forEach(function(e){
+    setSheet.getRange(e.row,setCol.Aktiv+1).setValue(false);
+    setSheet.getRange(e.row,setCol.Qualitaetsflags+1).setValue(planMoveFlag_(e.source.Qualitaetsflags,'V83_UMGEHAENGT'));
+    setsDeactivated++;
+  });
+  a.setDupes.forEach(function(e){
+    setSheet.getRange(e.row,setCol.Aktiv+1).setValue(false);
+    setSheet.getRange(e.row,setCol.Qualitaetsflags+1).setValue(planMoveFlag_(e.source.Qualitaetsflags,'V83_DUPLIKAT_DEAKTIVIERT'));
+    setsDeactivated++;
+  });
+  if(newSets.length){appendObjects_(ss,'Trainingssaetze',newSets);setsMoved=newSets.length;}
+  let sessionsMarked=0,sessionsCreated=0;
+  a.sessions.forEach(function(s){
+    if(String(s.source.Status||'')==='UMGEHAENGT_V83')return;
+    sessionSheet.getRange(s.row,sessionCol.Status+1).setValue('UMGEHAENGT_V83');
+    sessionSheet.getRange(s.row,sessionCol.Aktualisiert+1).setValue(new Date());
+    sessionsMarked++;
+  });
+  sessionsCreated=a.sessions.filter(function(s){return s.create;}).length;
+  const statusSheet=ss.getSheetByName('Trainingsstatus');
+  if(statusSheet&&a.statusHits.length){
+    const sc=headerMap_(headers_(statusSheet));
+    a.statusHits.forEach(function(r){
+      const old=statusSheet.getRange(r,sc.Qualitaetsflags+1).getValue();
+      statusSheet.getRange(r,sc.Qualitaetsflags+1).setValue(planMoveFlag_(old,'V83_UMGEHAENGT'));
+    });
+  }
+  const reviewMarked=planMoveMarkReview_(ss,sourceId,a.weeks);
+  const markersCleaned=planMoveCleanMarkers_(sourceId,a.weeks,offset);
+  try{markReportsDirty_(true);}catch(e){notes.push('Berichte nicht als veraendert markiert: '+String(e&&e.message||e));}
+  return {source:sourceId,target:targetId,weeks:a.weeks,offset:offset,
+    planDeactivated:planDeactivated,planMoved:planMoved,setsDeactivated:setsDeactivated,setsMoved:setsMoved,
+    sessionsMarked:sessionsMarked,sessionsCreated:sessionsCreated,reviewMarked:reviewMarked,markersCleaned:markersCleaned,notes:notes};
+}
+
+function planMoveMarkReview_(ss,sourceId,weeks){
+  let sh;
+  try{sh=trainerActualReviewSheet_(ss);}catch(e){return 0;}
+  if(sh.getLastRow()<2)return 0;
+  const map=headerMap_(headers_(sh));
+  const planCol=map.Trainingsplan_ID!==undefined?map.Trainingsplan_ID:(map.Plan_ID!==undefined?map.Plan_ID:map.Status+1);
+  const width=sh.getLastColumn(),rows=sh.getRange(2,1,sh.getLastRow()-1,width).getValues();
+  let marked=0;
+  rows.forEach(function(r,i){
+    if(String(r[map.Status])==='UMGEHAENGT')return;
+    if(planNormalize_(r[planCol])!==planNormalize_(sourceId))return;
+    if(!weeks.includes(Number(r[map.Woche])))return;
+    r[map.Status]='UMGEHAENGT';r[map.Geprueft_am]=new Date();
+    r[map.Grund]='Wochen auf anderen Plan umgehaengt (PLAN_MOVE_WEEKS_V83).';
+    marked++;
+  });
+  if(marked)sh.getRange(2,1,rows.length,width).setValues(rows);
+  return marked;
+}
+
+function planMoveCleanMarkers_(sourceId,weeks,offset){
+  const p=PropertiesService.getScriptProperties();
+  let cleaned=0;
+  const conflicts=trainerActualConflictMap_();
+  Object.keys(conflicts).forEach(function(k){
+    const parts=String(k).split('|');
+    const owner=parts.length>1?parts[0]:PLAN_RAUM_V729.MAIN;
+    if(planNormalize_(owner)===planNormalize_(sourceId)&&weeks.includes(Number(parts[parts.length-1]))){delete conflicts[k];cleaned++;}
+  });
+  p.setProperty(TRAINER_ACTUAL_V719.conflicts,JSON.stringify(conflicts));
+  weeks.forEach(function(w){
+    [planScopedKey_(TRAINER_ACTUAL_V719.baseline+w,sourceId),
+     originalSyncReadyKey_(w,sourceId),originalSyncSourceKey_(w,sourceId),
+     originalSyncTrainerKey_(w,sourceId),originalSyncConflictKey_(w,sourceId)].forEach(function(key){
+      if(p.getProperty(key)!==null){p.deleteProperty(key);cleaned++;}
+    });
+    [TRAINER_ACTUAL_V719.dirty,TRAINER_BACKSYNC_V714.dirtyWeeks].forEach(function(base){
+      const key=planScopedKey_(base,sourceId),raw=p.getProperty(key);
+      if(!raw)return;
+      try{
+        const parsed=JSON.parse(raw),values=Array.isArray(parsed)?parsed:(parsed&&parsed.weeks)||[];
+        const kept=values.map(Number).filter(function(x){return Number.isInteger(x)&&!weeks.includes(x);});
+        if(kept.length!==values.length){
+          if(kept.length)p.setProperty(key,JSON.stringify({weeks:kept,nonce:parsed.nonce||Utilities.getUuid()}));
+          else p.deleteProperty(key);
+          cleaned++;
+        }
+      }catch(e){}
+    });
+    const first=1+Math.floor((Number(w)-1)/10)*10;
+    const blockKey=planScopedKey_('SYNC_V79_BLOCK_'+first,sourceId),raw=p.getProperty(blockKey);
+    if(raw){
+      try{
+        const parsed=JSON.parse(raw);
+        if(Object.prototype.hasOwnProperty.call(parsed,String(w))||Object.prototype.hasOwnProperty.call(parsed,w)){
+          delete parsed[w];delete parsed[String(w)];
+          p.setProperty(blockKey,JSON.stringify(parsed));cleaned++;
+        }
+      }catch(e){}
+    }
+  });
+  return cleaned;
+}
+
 function PLAN_LISTE_V729(){
   requireMenuContext_();
   const ss=installedSpreadsheet_(),targetId=trainerFileId_();
