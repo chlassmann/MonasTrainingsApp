@@ -170,7 +170,8 @@ function UI_SESSION_MOVE_V63(){return uiRun_(function(){
   const id=uiSelected_('Trainingssessions','Session_ID');
   const week=uiNum_('Neue Sessionwoche',1);
   const unit=uiPrompt_('Neue Einheit','Beliebiger Name').trim();
-  return moveSession_(id,week,unit);
+  const plan=uiPrompt_('Ziel-Plan (leer = gleicher Plan)','Code oder Registry-ID, z. B. FORTSETZUNG').trim();
+  return moveSession_(id,week,unit,plan?planMoveResolvePlan_(plans_(installedSpreadsheet_()),plan):'');
 });}
 
 function coachDigest_(salt,pass){const b=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,salt+':'+pass);return Utilities.base64EncodeWebSafe(b);}

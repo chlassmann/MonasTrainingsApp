@@ -445,14 +445,20 @@ function reopenSessionV51(sessionId){
  });
 }
 
-/** Verschiebt eine Session samt ihrer Sätze auf eine andere Woche/Einheit (nur innerhalb desselben Plans). */
-function moveSession_(sessionId,week,unit){
+/** Verschiebt eine Session samt ihrer Saetze auf eine andere Woche/Einheit.
+ *  Ohne targetPlanId innerhalb desselben Plans; mit targetPlanId planuebergreifend
+ *  (V8.3: Session-ID, Trainingsplan_ID, Trainer_Plantab und die Satz-IDs/Uebungszuordnung
+ *  werden auf den Ziel-Plan neu gebildet). */
+function moveSession_(sessionId,week,unit,targetPlanId){
  week=Number(week);unit=String(unit||'').trim();
  if(!Number.isInteger(week)||week<1)throw new Error('Ungueltige Zielwoche.');
  if(!unit)throw new Error('Zieleinheit fehlt.');
  return withLock_(function(){
   const ss=installedSpreadsheet_(),s=getSession_(ss,sessionId);
   const planId=planNormalize_(s.Trainingsplan_ID);
+  const targetId=planNormalize_(targetPlanId||planId);
+  const crossPlan=targetId!==planId;
+  const targetTemplateTab=crossPlan?String((plans_(ss).find(function(p){return planNormalize_(p.Trainingsplan_ID)===targetId;})||{}).Template_Tab||''):String(s.Trainer_Plantab||'');
   const sh=requireSheet_(ss,'Trainingssessions');
   idColumns_(sh,['Rev']); // V8.0-ID
   const h=headers_(sh),map=headerMap_(h);
@@ -466,28 +472,35 @@ function moveSession_(sessionId,week,unit){
   if(rows.some(function(x,i){return i!==idx&&String(x[map.Session_ID])===newSessionId;}))
     throw new Error('Ziel-Session '+newSessionId+' existiert bereits. Verschieben nicht moeglich.');
   rows[idx][map.Session_ID]=newSessionId;rows[idx][map.Woche]=week;rows[idx][map.Einheit]=unit;rows[idx][map.Rev]=(Number(rows[idx][map.Rev])||0)+1;
+  if(crossPlan){rows[idx][map.Trainingsplan_ID]=targetId;rows[idx][map.Trainer_Plantab]=targetTemplateTab;}
   sh.getRange(idx+2,1,1,h.length).setValues([rows[idx]]);
   const zs=requireSheet_(ss,'Trainingssaetze'),hz=headers_(zs),mz=headerMap_(hz);
   const zrows=zs.getRange(2,1,zs.getLastRow()-1,hz.length).getValues();
   // V8.1: Ziel-Planzeilen der neuen Woche/Einheit laden, damit Satz-IDs ueber die Plan_ID
   // neu gebildet werden (doppelte Uebungen kollidieren sonst auf uebungsnamen-basierten IDs).
   const targetPlan=readObjects_(ss,'Trainingsplan_Coach').filter(function(p){
-    return Number(p.Woche)===week&&String(p.Einheit)===unit&&planNormalize_(p.Trainingsplan_ID)===planId&&v5Bool_(p.Aktiv);
+    return Number(p.Woche)===week&&String(p.Einheit)===unit&&planNormalize_(p.Trainingsplan_ID)===targetId&&v5Bool_(p.Aktiv);
   });
-  const dirty=[];
+  if(crossPlan&&!targetPlan.length)throw new Error('Der Ziel-Plan '+targetId+' hat keine aktiven Planzeilen fuer Woche '+week+' Einheit '+unit+'. Zuerst den Plan des Trainers importieren (Menue Plan -> "Trainingsplaene aus Trainerdatei importieren").');
+  const dirty=[];let unmatched=0;
   zrows.forEach(function(r,i){
    if(String(r[mz.Session_ID])===String(sessionId)){
      r[mz.Session_ID]=newSessionId;r[mz.Woche]=week;r[mz.Einheit]=unit;
+     if(crossPlan)r[mz.Trainingsplan_ID]=targetId;
      const pr=targetPlan.find(function(p){return samePlanPosition_({Position:r[mz.Position],Uebung_ID:r[mz.Uebung_ID],Planposition_ID:r[mz.Planposition_ID],Trainingsplan_ID:r[mz.Trainingsplan_ID]},p)&&String(p.Uebung_ID)===String(r[mz.Uebung_ID]);})
             ||targetPlan.find(function(p){return Number(p.Position)===Number(r[mz.Position])&&trainerBacksyncNameKey_(String(p.Uebung))===trainerBacksyncNameKey_(String(r[mz.Uebung]));});
+     if(crossPlan){
+       if(pr){r[mz.Uebung_ID]=String(pr.Uebung_ID||r[mz.Uebung_ID]);r[mz.Planposition_ID]=String(pr.Planposition_ID||pr.Plan_ID||'');}
+       else unmatched++;
+     }
      // Fallback ohne Ziel-Planzeile: synthetische Planzeile aus Uebung+Position -> satzExerciseSegment_ haengt die Position an (kollisionsfrei bei Dup-Uebungen).
      r[mz.Record_ID]=satzIdForPlanRow_(newSessionId,pr||{Uebung:String(r[mz.Uebung]),Position:Number(r[mz.Position])},Number(r[mz.Satz_Nr]));
      dirty.push(i);
    }
   });
   writeChangedBlocks_(zs,2,zrows,dirty);
-  logRuntime_('INFO','SESSION_MOVED',{sessionId:sessionId,newSessionId:newSessionId,planId:planId,from:from,to:{week:week,unit:unit},sets:dirty.length});
-  return {sessionId:newSessionId,from:from,to:{week:week,unit:unit},movedSets:dirty.length};
+  logRuntime_('INFO','SESSION_MOVED',{sessionId:sessionId,newSessionId:newSessionId,planId:planId,targetPlanId:targetId,from:from,to:{week:week,unit:unit},sets:dirty.length,unmatchedPlanRows:unmatched});
+  return {sessionId:newSessionId,from:from,to:{week:week,unit:unit},planId:targetId,movedSets:dirty.length,unmatchedPlanRows:unmatched};
  });
 }
 
