@@ -111,8 +111,19 @@ function planScopedKey_(key,planId){
 }
 
 function GET_PLANS_V728(){
-  return plans_(installedSpreadsheet_()).map(function(p){
-    return {planId:planNormalize_(p.Trainingsplan_ID),code:String(p.Code||''),label:String(p.Bezeichnung||p.Code||p.Plan_ID),templateTab:String(p.Template_Tab||'')};
+  const ss=installedSpreadsheet_();
+  const snap=(function(){try{return readSnapshotCached_(ss);}catch(e){return null;}})();
+  const lastByPlan={};
+  (snap&&snap.sets||[]).forEach(function(s){
+    if(!v5Bool_(s.Aktiv))return;
+    const d=s.Datum instanceof Date?s.Datum:new Date(s.Datum);
+    const t=(d&&!isNaN(d.getTime()))?d.getTime():0;
+    const id=planNormalize_(s.Trainingsplan_ID);
+    if(t&&(!lastByPlan[id]||t>lastByPlan[id]))lastByPlan[id]=t;
+  });
+  return plans_(ss).map(function(p){
+    const planId=planNormalize_(p.Trainingsplan_ID),t=lastByPlan[planId];
+    return {planId:planId,code:String(p.Code||''),label:String(p.Bezeichnung||p.Code||p.Plan_ID),templateTab:String(p.Template_Tab||''),lastActivity:t?new Date(t).toISOString():''};
   });
 }
 
