@@ -124,7 +124,13 @@ function doGet(e) {
   const view = e && e.parameter && e.parameter.view;
   const isHistory = view === 'history';
   const isCoach = view === 'coach';
-  const htmlOutput = HtmlService.createHtmlOutputFromFile(isCoach ? 'COACH' : (isHistory ? 'HISTORY' : 'TRAINING'));
+  let htmlOutput;
+  try {
+    htmlOutput = HtmlService.createHtmlOutputFromFile(isCoach ? 'COACH' : (isHistory ? 'HISTORY' : 'TRAINING'));
+  } catch (error) {
+    notifyErrorV9_('doGet', error, 'view=' + String(view || 'training'));
+    throw error;
+  }
   const openCharts=isHistory && e.parameter.tab==='charts';
   if(openCharts) {
     htmlOutput.append('<script>window.addEventListener("load",function(){var b=document.getElementById("tab-charts");if(b)b.click();});</script>');
