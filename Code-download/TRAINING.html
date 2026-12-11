@@ -23,7 +23,11 @@ window.addEventListener('pagehide',persistAllV8_);
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')persistAllV8_()});let openRequestV718=0,stateRequestV718=0;let resumeOnSelectV8=false;let boundTrainerPlanTabV729='';const detailsCard=$('details');if(detailsCard)detailsCard.addEventListener('toggle',()=>{const l=$('detailsToggleLabel');if(l)l.textContent=detailsCard.open?'Details einklappen':'Details ausklappen'});
 function info(message,isError=false){const el=$('message');el.textContent=message;el.className='notice'+(isError?' error':'');el.classList.toggle('hidden',!message)}
 function busy(v){working=v;['save','finish','review','startSession'].forEach(id=>{const el=$(id);if(el)el.disabled=v})}
-function failure(err){busy(false);info(err&&err.message?err.message:String(err),true)}
+function failure(err){busy(false);info(err&&err.message?err.message:String(err),true);reportAppErrorV9_('TRAINING.rpc',err)}
+/* V8.4: Fehler an den Admin melden (server-seitiger Mailversand, siehe ErrorReport.gs). */
+function reportAppErrorV9_(ctx,err){try{google.script.run.withFailureHandler(()=>{}).reportAppErrorV9(ctx,(err&&err.message)||String(err),(err&&err.stack)||'',location.href)}catch(e){}}
+window.addEventListener('error',function(ev){reportAppErrorV9_('TRAINING.window',ev.error||{message:ev.message,stack:''})});
+window.addEventListener('unhandledrejection',function(ev){reportAppErrorV9_('TRAINING.promise',ev.reason)});
 const readRequestsV722=new Map();
 function rpcV722(name,args){const read=/^(get|GET_)/.test(name),key=read?JSON.stringify([name,args]):null;if(key&&readRequestsV722.has(key))return readRequestsV722.get(key);const p=new Promise((resolve,reject)=>{google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args)});if(key){readRequestsV722.set(key,p);p.then(()=>readRequestsV722.delete(key),()=>readRequestsV722.delete(key))}return p}
 function api(name,args,done){return rpcV722(name,args).then(done||(()=>{})).catch(failure)}
