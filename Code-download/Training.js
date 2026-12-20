@@ -410,20 +410,29 @@ function saveExerciseV51(payload){
 }
 
 function finishSessionV51(payload){
+ payload=payload||{};
  return withLock_(function(){
   const ss=installedSpreadsheet_(),session=getSession_(ss,payload.sessionId);
-  if(String(session.Status)!=='IN_BEARBEITUNG')throw new Error('Training wurde bereits abgeschlossen.');
+  const checks=['effort','energy','satisfaction'].map(function(key){return v5Number_(payload[key]);}),note=safeText_(String(payload.note||'').slice(0,2000));
+  if(checks.some(function(n){return n==null||n<1||n>5||Math.floor(n)!==n}))throw new Error('Anstrengung, Energie und Zufriedenheit von 1 bis 5 angeben.');
+  if(String(session.Status)!=='IN_BEARBEITUNG'){
+   if(String(session.Status)==='ABGESCHLOSSEN'){
+    const matches=v5Number_(session.Anstrengung)===checks[0]&&v5Number_(session.Energie)===checks[1]&&v5Number_(session.Zufriedenheit)===checks[2]&&String(session.Feedback==null?'':session.Feedback)===note;
+    if(!matches)throw new Error('FINISH_CONFLICT: Die Session wurde bereits mit anderem Feedback abgeschlossen.');
+    upsert_(ss,'Trainingsfeedback','Session_ID',session.Session_ID,{Datum:session.Ende||session.Aktualisiert||new Date(),Woche:session.Woche,Einheit:session.Einheit,Session_RIR:checks[0],Trainingslust:checks[1],Bewertung:note,Quelle:'WEBAPP_V51',Session_ID:session.Session_ID});
+    markReportsDirty_();
+    return sessionSummary_(ss,session.Session_ID);
+   }
+   throw new Error('Training wurde bereits abgeschlossen.');
+  }
   const summary=sessionSummary_(ss,session.Session_ID);
   if(!summary.actualSets)throw new Error('Ohne gespeicherte Sätze kann das Training nicht abgeschlossen werden.');
-  const checks=['effort','energy','satisfaction'].map(function(key){return v5Number_(payload[key]);});
-  if(checks.some(function(n){return n==null||n<1||n>5||Math.floor(n)!==n}))throw new Error('Anstrengung, Energie und Zufriedenheit von 1 bis 5 angeben.');
   const end=new Date(),beg=session.Beginn instanceof Date?session.Beginn:v5Date_(session.Beginn),duration=beg?Math.max(0,Math.round((end-beg)/60000)):null;
   const sh=requireSheet_(ss,'Trainingssessions');
   idColumns_(sh,['Rev']); // V8.0-ID
   const h=headers_(sh),map=headerMap_(h),records=sh.getRange(2,1,sh.getLastRow()-1,h.length).getValues(),index=records.findIndex(function(r){return String(r[map.Session_ID])===String(session.Session_ID);});
   if(index<0)throw new Error('Session-Datensatz fehlt.');
   const row=records[index];
-  const note=safeText_(String(payload.note||'').slice(0,2000));
   // V8.0-ID: Abschluss = Ueberschreiben des Session-Eintrags -> ID bleibt, Rev+1.
   [['Ende',end],['Status','ABGESCHLOSSEN'],['Dauer_min',duration],['Anstrengung',checks[0]],['Energie',checks[1]],['Zufriedenheit',checks[2]],['Feedback',note],['Aktualisiert',end],['Rev',(Number(row[map.Rev])||0)+1]].forEach(function(pair){row[map[pair[0]]]=pair[1];});
   sh.getRange(index+2,1,1,h.length).setValues([row]);
