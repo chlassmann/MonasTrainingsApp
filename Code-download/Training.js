@@ -412,7 +412,14 @@ function saveExerciseV51(payload){
 function finishSessionV51(payload){
  return withLock_(function(){
   const ss=installedSpreadsheet_(),session=getSession_(ss,payload.sessionId);
-  if(String(session.Status)!=='IN_BEARBEITUNG')throw new Error('Training wurde bereits abgeschlossen.');
+  if(String(session.Status)!=='IN_BEARBEITUNG'){
+   if(String(session.Status)==='ABGESCHLOSSEN'){
+    upsert_(ss,'Trainingsfeedback','Session_ID',session.Session_ID,{Datum:session.Ende||session.Aktualisiert||new Date(),Woche:session.Woche,Einheit:session.Einheit,Session_RIR:session.Anstrengung,Trainingslust:session.Energie,Bewertung:session.Feedback,Quelle:'WEBAPP_V51',Session_ID:session.Session_ID});
+    markReportsDirty_();
+    return sessionSummary_(ss,session.Session_ID);
+   }
+   throw new Error('Training wurde bereits abgeschlossen.');
+  }
   const summary=sessionSummary_(ss,session.Session_ID);
   if(!summary.actualSets)throw new Error('Ohne gespeicherte Sätze kann das Training nicht abgeschlossen werden.');
   const checks=['effort','energy','satisfaction'].map(function(key){return v5Number_(payload[key]);});
