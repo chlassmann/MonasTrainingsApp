@@ -26,22 +26,53 @@ function loadWritesV9_(){try{const w=JSON.parse(localStorage.getItem(LS_WRITES_V
 function loadWriteFailuresV9_(){try{const w=JSON.parse(localStorage.getItem(LS_WRITE_FAILURES_V9)||'[]');return Array.isArray(w)?w:[]}catch(e){return[]}}
 function saveWritesV9_(w){try{localStorage.setItem(LS_WRITES_V9,JSON.stringify(w||[]));return true}catch(e){info('Lokaler Speicher ist nicht verfügbar. Der Schreibauftrag konnte nicht lokal gesichert werden; bitte Speicherplatz prüfen.',true);return false}}
 function saveWriteFailuresV9_(w){try{localStorage.setItem(LS_WRITE_FAILURES_V9,JSON.stringify(w||[]));return true}catch(e){info('Fehlerhafte Speicherungen konnten nicht lokal gesichert werden.',true);return false}}
-function writeKeyV9_(entry){const p=entry&&entry.args&&entry.args[0]||{};if(entry&&entry.fn==='saveExerciseV51')return 'save|'+p.sessionId+'|'+p.planId+'|'+(p.requestId||'');if(entry&&entry.fn==='finishSessionV51')return 'finish|'+p.sessionId;return entry&&entry.id||''}
+function finishFingerprintV9_(payload){const p=payload||{};return JSON.stringify([p.effort,p.energy,p.satisfaction,p.note==null?'':p.note])}
+function writeKeyV9_(entry){const p=entry&&entry.args&&entry.args[0]||{};if(entry&&entry.fn==='saveExerciseV51')return 'save|'+p.sessionId+'|'+p.planId+'|'+(p.requestId||'');if(entry&&entry.fn==='finishSessionV51')return 'finish|'+p.sessionId+'|'+finishFingerprintV9_(p);return entry&&entry.id||''}
 function enqueueWriteV9_(entry){const w=loadWritesV9_(),key=writeKeyV9_(entry),existing=key?w.find(x=>writeKeyV9_(x)===key):null;if(existing)return existing;const item=Object.assign({ts:Date.now(),attempts:0,nextAttemptAt:0},entry);w.push(item);if(!saveWritesV9_(w))return null;updateWriteIndicatorV9_();return item}
 function dequeueWriteV9_(id){const w=loadWritesV9_().filter(x=>x.id!==id),ok=saveWritesV9_(w);updateWriteIndicatorV9_();return ok}
 function pendingWritesV9_(){return loadWritesV9_().length}
 function updateWriteIndicatorV9_(){const el=$('writeIndicator');if(!el)return;const n=pendingWritesV9_(),f=loadWriteFailuresV9_().length;el.classList.toggle('hidden',n===0&&f===0);el.textContent=(n>0?'⏳ '+n+' Speicherung'+(n>1?'en':'')+' ausstehend':'')+(n>0&&f>0?' · ':'')+(f>0?'⚠ '+f+' fehlerhaft':'');['retryFailedWrites','discardFailedWrites'].forEach(id=>{const button=$(id);if(button)button.classList.toggle('hidden',f===0)})}
 function writeErrorMessageV9_(err){return err&&err.message?String(err.message):String(err)}
-function isPermanentWriteErrorV9_(err){const msg=writeErrorMessageV9_(err).toLowerCase();return /bereits abgeschlossen|abgeschlossene session|session nicht gefunden|session_not_open|plan_conflict|trainingsplan wurde geändert|selection_changed|ungültig|invalid|ohne gespeicherte sätze|speicherkennung|nicht gefunden|fehlt/.test(msg)}
+function isFinishConflictV9_(err){return /finish_conflict|abschlusskonflikt/i.test(writeErrorMessageV9_(err))}
+function isPermanentWriteErrorV9_(err){const msg=writeErrorMessageV9_(err).toLowerCase();return /finish_conflict|abschlusskonflikt|bereits abgeschlossen|abgeschlossene session|session nicht gefunden|session_not_open|plan_conflict|trainingsplan wurde geändert|selection_changed|ungültig|invalid|ohne gespeicherte sätze|speicherkennung|nicht gefunden|fehlt/.test(msg)}
 function rpcWithTimeoutV9_(name,args,ms){return new Promise((resolve,reject)=>{let settled=false;const finish=(fn,value)=>{if(settled)return;settled=true;clearTimeout(timer);fn(value)};const timer=setTimeout(()=>{const err=new Error('Zeitüberschreitung bei der Serververbindung.');err.code='WRITE_TIMEOUT';finish(reject,err)},ms);try{rpcV722(name,args).then(res=>finish(resolve,res),err=>finish(reject,err))}catch(err){finish(reject,err)}})}
-function reconcileWriteV9_(entry){if(!entry||entry.fn!=='finishSessionV51')return Promise.resolve(null);const payload=entry.args&&entry.args[0]||{};if(!payload.sessionId)return Promise.resolve(null);return rpcWithTimeoutV9_('getSessionSummaryV51',[payload.sessionId],WRITE_RECONCILE_TIMEOUT_MS_V9).then(summary=>summary&&summary.status==='ABGESCHLOSSEN'?summary:null).catch(()=>null)}
+function reconcileWriteV9_(entry,err){if(!entry||entry.fn!=='finishSessionV51'||isFinishConflictV9_(err))return Promise.resolve(null);const payload=entry.args&&entry.args[0]||{};if(!payload.sessionId)return Promise.resolve(null);return rpcWithTimeoutV9_('finishSessionV51',entry.args,WRITE_RECONCILE_TIMEOUT_MS_V9)}
 function failedSaveForFinishV9_(entry){if(!entry||entry.fn!=='finishSessionV51')return null;const payload=entry.args&&entry.args[0]||{};if(!payload.sessionId)return null;return loadWriteFailuresV9_().find(x=>x&&x.fn==='saveExerciseV51'&&String(x.args&&x.args[0]&&x.args[0].sessionId||'')===String(payload.sessionId))||null}
 function finishHasLaterSaveV9_(entry,w){if(!entry||entry.fn!=='finishSessionV51')return false;const payload=entry.args&&entry.args[0]||{};if(!payload.sessionId)return false;return w.slice(1).some(x=>x&&x.fn==='saveExerciseV51'&&String(x.args&&x.args[0]&&x.args[0].sessionId||'')===String(payload.sessionId))}
 function moveWriteToFailuresV9_(entry){const active=loadWritesV9_();if(!active.some(x=>x.id===entry.id))return true;const failures=loadWriteFailuresV9_().filter(x=>x.id!==entry.id);failures.push(entry);if(!saveWriteFailuresV9_(failures))return false;return saveWritesV9_(active.filter(x=>x.id!==entry.id))}
 function failWriteV9_(entry,err){busy(false);const w=loadWritesV9_(),index=w.findIndex(x=>x.id===entry.id);if(index<0)return {stop:false};const current=Object.assign({},w[index]),attempts=Number(current.attempts||0)+1,message=writeErrorMessageV9_(err);current.attempts=attempts;current.lastError=message;if(!isPermanentWriteErrorV9_(err)&&attempts<WRITE_MAX_ATTEMPTS_V9){const delay=WRITE_RETRY_BASE_MS_V9*Math.pow(2,attempts-1);current.nextAttemptAt=Date.now()+delay;w[index]=current;if(!saveWritesV9_(w))return {stop:true};info(current.label+': '+message+' Neuer Versuch in '+Math.ceil(delay/1000)+' s.',true);return {retry:true,delay:delay}}current.failedAt=Date.now();if(!moveWriteToFailuresV9_(current))return {stop:true};info(current.label+' fehlgeschlagen: '+message+' Der Eintrag bleibt über den Fehler-Buttons erhalten.',true);reportAppErrorV9_('TRAINING.writeQueue:'+current.fn,err);return {stop:false}}
 let writeQueueProcessingV9=false,writeQueueTimerV9=null;
 function scheduleWriteQueueV9_(delay){if(writeQueueTimerV9)clearTimeout(writeQueueTimerV9);writeQueueTimerV9=setTimeout(()=>{writeQueueTimerV9=null;processWriteQueueV9_()},Math.max(0,Number(delay)||0))}
-async function processWriteQueueV9_(){if(writeQueueProcessingV9)return;if(writeQueueTimerV9){clearTimeout(writeQueueTimerV9);writeQueueTimerV9=null}writeQueueProcessingV9=true;updateWriteIndicatorV9_();try{while(true){const w=loadWritesV9_();if(!w.length)break;const entry=w[0],wait=Number(entry.nextAttemptAt||0)-Date.now();if(wait>0){scheduleWriteQueueV9_(wait);break}const failedSave=failedSaveForFinishV9_(entry);if(failedSave){const blocked=Object.assign({},entry,{lastError:'Vorherige Übungsspeicherung für diese Session fehlgeschlagen. Abschluss erst nach Retry oder ausdrücklichem Verwerfen.',failedAt:Date.now()});if(!moveWriteToFailuresV9_(blocked))break;info('Training nicht abgeschlossen: '+blocked.lastError,true);continue}if(finishHasLaterSaveV9_(entry,w)){if(!saveWritesV9_(w.slice(1).concat([entry])))break;continue}let res;try{res=await rpcWithTimeoutV9_(entry.fn,entry.args,WRITE_TIMEOUT_MS_V9)}catch(err){const reconciled=await reconcileWriteV9_(entry);if(reconciled){const removed=dequeueWriteV9_(entry.id);try{handleWriteSuccessV9_(entry,reconciled)}catch(e){reportAppErrorV9_('TRAINING.writeSuccess',e)}if(!removed)break;continue}const failure=failWriteV9_(entry,err);if(failure.stop)break;if(failure.retry){scheduleWriteQueueV9_(failure.delay);break}continue}const removed=dequeueWriteV9_(entry.id);try{handleWriteSuccessV9_(entry,res)}catch(e){info('Speicherung war erfolgreich, die Anzeige konnte nicht aktualisiert werden.',true);reportAppErrorV9_('TRAINING.writeSuccess',e)}if(!removed)break}}catch(err){busy(false);info('Die Speicher-Queue konnte nicht verarbeitet werden: '+writeErrorMessageV9_(err),true);reportAppErrorV9_('TRAINING.writeQueue',err)}finally{writeQueueProcessingV9=false;updateWriteIndicatorV9_()}}
+async function processWriteQueueV9_(){
+ if(writeQueueProcessingV9)return;
+ if(writeQueueTimerV9){clearTimeout(writeQueueTimerV9);writeQueueTimerV9=null}
+ writeQueueProcessingV9=true;updateWriteIndicatorV9_();
+ try{
+  while(true){
+   const w=loadWritesV9_();if(!w.length)break;
+   const entry=w[0],wait=Number(entry.nextAttemptAt||0)-Date.now();
+   if(wait>0){scheduleWriteQueueV9_(wait);break}
+   const failedSave=failedSaveForFinishV9_(entry);
+   if(failedSave){const blocked=Object.assign({},entry,{lastError:'Vorherige Übungsspeicherung für diese Session fehlgeschlagen. Abschluss erst nach Retry oder ausdrücklichem Verwerfen.',failedAt:Date.now()});if(!moveWriteToFailuresV9_(blocked))break;info('Training nicht abgeschlossen: '+blocked.lastError,true);continue}
+   if(finishHasLaterSaveV9_(entry,w)){if(!saveWritesV9_(w.slice(1).concat([entry])))break;continue}
+   let res;
+   try{res=await rpcWithTimeoutV9_(entry.fn,entry.args,WRITE_TIMEOUT_MS_V9)}
+   catch(err){
+    let reconciled=null,repairError=null;
+    try{reconciled=await reconcileWriteV9_(entry,err)}catch(e){repairError=e}
+    if(reconciled){const removed=dequeueWriteV9_(entry.id);try{handleWriteSuccessV9_(entry,reconciled)}catch(e){reportAppErrorV9_('TRAINING.writeSuccess',e)}if(!removed)break;continue}
+    const failure=failWriteV9_(entry,repairError||err);
+    if(failure.stop)break;
+    if(failure.retry){scheduleWriteQueueV9_(failure.delay);break}
+    continue;
+   }
+   const removed=dequeueWriteV9_(entry.id);
+   try{handleWriteSuccessV9_(entry,res)}catch(e){info('Speicherung war erfolgreich, die Anzeige konnte nicht aktualisiert werden.',true);reportAppErrorV9_('TRAINING.writeSuccess',e)}
+   if(!removed)break;
+  }
+ }catch(err){busy(false);info('Die Speicher-Queue konnte nicht verarbeitet werden: '+writeErrorMessageV9_(err),true);reportAppErrorV9_('TRAINING.writeQueue',err)}
+ finally{writeQueueProcessingV9=false;updateWriteIndicatorV9_()}
+}
 window.addEventListener('pagehide',persistAllV8_);
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')persistAllV8_();else processWriteQueueV9_()});
 window.addEventListener('online',function(){processWriteQueueV9_()});let openRequestV718=0,stateRequestV718=0;let resumeOnSelectV8=false;let boundTrainerPlanTabV729='';const detailsCard=$('details');if(detailsCard)detailsCard.addEventListener('toggle',()=>{const l=$('detailsToggleLabel');if(l)l.textContent=detailsCard.open?'Details einklappen':'Details ausklappen'});
@@ -74,7 +105,10 @@ let currentPlanV729={planId:'MAIN',label:'Hauptplan'};
 function selectedPlanV729(){return currentPlanV729&&currentPlanV729.planId||'MAIN'}
 function load(){const savedUiV8=lsGetV8_(LS_UI_V8);if(savedUiV8&&savedUiV8.drafts){try{drafts=savedUiV8.drafts}catch(e){}}return api('GET_PLANS_V728',[],plist=>{const p=$('plan');p.replaceChildren();(plist&&plist.length?plist:[{planId:'MAIN',label:'Hauptplan'}]).forEach(x=>{const o=document.createElement('option');o.value=x.planId;o.textContent=x.label+(x.code?' ('+x.code+')':'');p.appendChild(o)});const savedHit=savedUiV8&&savedUiV8.planId?(plist||[]).find(x=>x.planId===savedUiV8.planId):null;const pick=savedHit||((plist||[]).filter(x=>x.lastActivity).sort((a,b)=>String(b.lastActivity).localeCompare(String(a.lastActivity)))[0])||(plist||[])[0];if(pick){p.value=pick.planId;currentPlanV729=pick}p.onchange=()=>{const hit=(plist||[]).find(x=>x.planId===p.value);currentPlanV729=hit||{planId:p.value,label:p.value};captureDraft();openRequestV718++;sessionId=null;drafts={};busy(false);const request=++stateRequestV718;api('getTrainingStateV52',[null,selectedPlanV729()],data=>{if(request===stateRequestV718)initialize(data)})};const initialRequestV729=++stateRequestV718;const cachedV8=lsGetV8_(LS_STATE_V8);if(cachedV8&&cachedV8.state&&cachedV8.planId===selectedPlanV729())initialize(cachedV8.state,savedUiV8&&savedUiV8.unit,savedUiV8&&savedUiV8.exercise);return api('getTrainingStateV52',[savedUiV8&&savedUiV8.week?Number(savedUiV8.week):null,selectedPlanV729()],data=>{if(initialRequestV729===stateRequestV718){const ready=initialize(data,savedUiV8&&savedUiV8.unit,savedUiV8&&savedUiV8.exercise);checkSyncConflictsV81_();return ready}})})}
 function initialize(data,keepUnit,keepExercise){state=data;const weeks=$('week');const oldWeek=weeks.value;weeks.replaceChildren();for(let w=1;w<=Math.min(10000,state.maxWeek);w++){const opt=document.createElement('option');opt.value=String(w);opt.textContent='Woche '+w;weeks.appendChild(opt)}weeks.value=String(state.week);$('meta').textContent='Woche '+state.week+' · '+state.updatedAt+(state.planId&&state.planId!=='MAIN'?' · Plan '+(currentPlanV729&&currentPlanV729.label||state.planId):'');const u=$('unit');u.replaceChildren();state.units.forEach(x=>{const sessions=x.openSessions||[];if(sessions.length){sessions.forEach(s=>{const o=document.createElement('option');o.value=x.code+'|session|'+s.sessionId;o.textContent=x.code+' · GESTARTET · '+(s.trainerPlanTab||'Plantab nicht gebunden')+(sessions.length>1?' · '+new Date(s.begin).toLocaleString('de-DE'):'');u.appendChild(o)})}else{const o=document.createElement('option');o.value=x.code;o.textContent=x.code+' · '+x.status+(x.recommended?' · EMPFOHLEN':'');u.appendChild(o)}});const desired=keepUnit||state.recommendedUnit||state.units[0]?.code||'';const options=[...u.options];u.value=(options.find(o=>o.value===desired)||options.find(o=>o.value.split('|session|')[0]===desired)||options[0]||{}).value||'';try{lsSetV8_(LS_STATE_V8,{planId:selectedPlanV729(),week:state.week,state:state,ts:Date.now()})}catch(e){}resumeOnSelectV8=typeof keepUnit==='string'&&keepUnit.indexOf('|session|')>=0;return chooseUnit(keepExercise)}
-function captureDraft(){if(!current||$('editor').classList.contains('hidden'))return;const rows=[...$('sets').querySelectorAll('.row')];const prior=drafts[current.planId]||{};drafts[current.planId]={sets:rows.map(r=>({weight:r.querySelector('.kg').value,reps:r.querySelector('.rep').value})),rir:$('rir').value,note:$('note').value,requestId:prior.requestId,requestFingerprint:prior.requestFingerprint}}
+function newRequestIdV9_(){return (typeof crypto!=='undefined'&&crypto.randomUUID)?crypto.randomUUID():('v718-'+Date.now()+'-'+Math.random().toString(36).slice(2))}
+function draftFingerprintV9_(data){return JSON.stringify([data.sets,data.rir,data.note])}
+function ensureDraftRequestV9_(data){if(!data)return data;const fingerprint=draftFingerprintV9_(data);if(data.requestFingerprint!==fingerprint||!data.requestId){data.requestFingerprint=fingerprint;data.requestId=newRequestIdV9_()}return data}
+function captureDraft(){if(!current||$('editor').classList.contains('hidden'))return;const rows=[...$('sets').querySelectorAll('.row')],prior=drafts[current.planId]||{},next={sets:rows.map(r=>({weight:r.querySelector('.kg').value,reps:r.querySelector('.rep').value})),rir:$('rir').value,note:$('note').value,requestId:prior.requestId,requestFingerprint:prior.requestFingerprint};drafts[current.planId]=ensureDraftRequestV9_(next)}
 function chooseUnit(keepExercise){busy(false);const unit=selectedUnit(),open=selectedOpenSessionV723();if(sessionId&&(!open||open.sessionId!==sessionId))drafts={};sessionId=null;$('startSession').textContent=open?'Gestartete Session fortsetzen':'Session starten';current=null;openRequestV718++;$('details').classList.add('hidden');$('editor').classList.add('hidden');$('exerciseVideoBox').classList.add('hidden');if(!unit){setSessionModeV8_(false);return}$('unitStatus').textContent=unit.completed+' von '+unit.total+' Übungen erfasst · '+unit.status;const sel=$('exercise');sel.replaceChildren();unit.exercises.forEach(x=>{const o=document.createElement('option');o.value=x.planId;o.textContent=x.position+'. '+x.exercise+(x.completed?' ✓':'')+' · '+x.setsPlanned+' Sätze geplant';sel.appendChild(o)});sel.value=keepExercise&&unit.exercises.some(x=>x.planId===keepExercise)?keepExercise:unit.exercises[0]?.planId||'';setSessionModeV8_(false);renderTabsV8_();persistUiV8_();if(open&&resumeOnSelectV8)return resumeSelectedV723(keepExercise);info('Plantab, Woche und Einheit prüfen und anschließend die Session starten.')}
 
 function bindSessionTabV723(tab){
@@ -114,10 +148,12 @@ function discardFailedWritesV9_(){const failed=loadWriteFailuresV9_();if(!failed
 function handleWriteSuccessV9_(entry,res){
  busy(false);if(!entry)return;
  if(entry.fn==='saveExerciseV51'){
-  const payload=entry.args&&entry.args[0]||{},planId=payload.planId,fingerprint=JSON.stringify([payload.sets,payload.rir,payload.note]),draft=drafts[planId],draftMatches=!!draft&&draft.requestId===payload.requestId&&draft.requestFingerprint===fingerprint,hasNewerDraft=!!draft&&!draftMatches;
+  const payload=entry.args&&entry.args[0]||{},planId=payload.planId;
+  if(sessionId===payload.sessionId&&current&&current.planId===planId&&!$('editor').classList.contains('hidden'))captureDraft();
+  const fingerprint=draftFingerprintV9_(payload),draft=drafts[planId],draftMatches=!!draft&&draft.requestId===payload.requestId&&draftFingerprintV9_(draft)===fingerprint,hasNewerDraft=!!draft&&!draftMatches;
   if(draftMatches){delete drafts[planId];persistUiV8_()}
   if(sessionId!==payload.sessionId)return;
-  if(hasNewerDraft){info('Speicherung abgeschlossen. Neuere lokale Eingaben bleiben erhalten.');return}
+  if(hasNewerDraft){persistUiV8_();info('Speicherung abgeschlossen. Neuere lokale Eingaben bleiben erhalten.');return}
   if(current&&current.planId!==planId){info('Speicherung abgeschlossen. Die aktuell geöffnete Übung bleibt unverändert.');return}
   try{if(current&&strengthUpV8_(current.previousRound,payload.sets))showPraiseV8_()}catch(e){}
   if(res&&res.state){const unit=entry.unit||$('unit').value,nextUnit=((res.state.units)||[]).find(x=>x.code===unit.split('|session|')[0]),nextExs=(nextUnit&&nextUnit.exercises)||[],nextIdx=nextExs.findIndex(e=>e.planId===planId),nextEx=nextExs[nextIdx+1];initialize(res.state,unit,nextEx?nextEx.planId:planId)}
@@ -131,10 +167,8 @@ function handleWriteSuccessV9_(entry,res){
 function saveExercise(){
  if(working||!current||!sessionId)return;
  const planId=current.planId,unit=$('unit').value,expectedSession=sessionId;
- captureDraft();const data=drafts[planId];
+ captureDraft();const data=ensureDraftRequestV9_(drafts[planId]);
  if(!data.sets.every(s=>s.reps!=='')){info('Bitte für alle Sätze Wiederholungen erfassen.',true);return}
- const fingerprint=JSON.stringify([data.sets,data.rir,data.note]);
- if(data.requestFingerprint!==fingerprint){data.requestFingerprint=fingerprint;data.requestId=(typeof crypto!=='undefined'&&crypto.randomUUID)?crypto.randomUUID():('v718-'+Date.now()+'-'+Math.random().toString(36).slice(2));}
  persistUiV8_();
  const payload={sessionId:expectedSession,planId:planId,sets:data.sets,rir:data.rir,note:data.note,requestId:data.requestId},writeId='w9-'+Date.now()+'-'+Math.random().toString(36).slice(2);
  busy(true);

@@ -119,13 +119,51 @@ test('failed saves do not block independent writes or allow a dependent finish',
   assert.equal(evaluate(harness, 'loadWritesV9_().length'), 0);
 });
 
-test('a closed session reconciles an ambiguous finish failure', async () => {
+test('ambiguous finish failure executes the repair RPC before dequeue', async () => {
   const summary = { status: 'ABGESCHLOSSEN', unit: 'A', actualSets: 2, volume: 100, durationMin: 30 };
-  const harness = makeQueueContext(name => name === 'finishSessionV51' ? Promise.reject(new Error('network lost')) : Promise.resolve(summary));
+  let attempts = 0;
+  const harness = makeQueueContext(name => {
+    assert.equal(name, 'finishSessionV51');
+    attempts++;
+    return attempts === 1 ? Promise.reject(new Error('feedback write failed')) : Promise.resolve(summary);
+  });
   await processEntries(harness, [finishEntry()]);
+  assert.equal(attempts, 2);
+  assert.equal(harness.calls.some(call => call.name === 'getSessionSummaryV51'), false);
   assert.equal(harness.success.length, 1);
   assert.equal(harness.success[0].res.status, 'ABGESCHLOSSEN');
-  assert.equal(evaluate(harness, 'loadWriteFailuresV9_().length'), 0);
+  assert.equal(evaluate(harness, 'loadWritesV9_().length'), 0);
+});
+
+test('failed finish repair does not confirm or dequeue the write', async () => {
+  const harness = makeQueueContext(() => Promise.reject(new Error('feedback write failed')));
+  await processEntries(harness, [finishEntry()]);
+  assert.equal(harness.success.length, 0);
+  assert.equal(evaluate(harness, 'loadWritesV9_().length'), 1);
+  assert.equal(evaluate(harness, 'loadWritesV9_()[0].attempts'), 1);
+  assert.equal(harness.calls.filter(call => call.name === 'finishSessionV51').length, 2);
+  evaluate(harness, 'if(writeQueueTimerV9)clearTimeout(writeQueueTimerV9)');
+});
+
+test('different finish payloads are preserved and report a conflict', async () => {
+  let closed = null;
+  const harness = makeQueueContext((name, args) => {
+    assert.equal(name, 'finishSessionV51');
+    const payload = args[0];
+    const fingerprint = JSON.stringify([payload.effort, payload.energy, payload.satisfaction, payload.note]);
+    if (closed && closed !== fingerprint) return Promise.reject(new Error('FINISH_CONFLICT: anderes Feedback'));
+    closed = fingerprint;
+    return Promise.resolve({ status: 'ABGESCHLOSSEN' });
+  });
+  const first = finishEntry('f1');
+  const second = finishEntry('f2');
+  second.args[0].effort = '5';
+  second.args[0].note = 'neu';
+  await processEntries(harness, [first, second]);
+  assert.equal(harness.success.length, 1);
+  assert.equal(harness.calls.filter(call => call.name === 'finishSessionV51').length, 2);
+  assert.equal(evaluate(harness, 'loadWriteFailuresV9_().length'), 1);
+  assert.equal(evaluate(harness, 'loadWriteFailuresV9_()[0].args[0].note'), 'neu');
 });
 
 test('a timeout releases the processing flag and preserves the retry entry', async () => {
@@ -143,21 +181,25 @@ test('finish is reordered behind a later save for the same session', async () =>
   assert.deepEqual(harness.calls.map(call => call.name), ['saveExerciseV51', 'finishSessionV51']);
 });
 
-test('closed finish retries preserve feedback and restore dirty markers', () => {
+test('closed finish retries require matching payload and restore markers', () => {
   const summary = { status: 'ABGESCHLOSSEN', unit: 'A', actualSets: 3, volume: 120, durationMin: 40 };
   const calls = [];
   const session = {
     Session_ID: 's1', Status: 'ABGESCHLOSSEN', Ende: new Date('2026-01-01T10:00:00Z'),
     Aktualisiert: new Date('2026-01-01T10:00:00Z'), Woche: 2, Einheit: 'A',
-    Anstrengung: 4, Energie: 3, Feedback: 'ok'
+    Anstrengung: 4, Energie: 3, Zufriedenheit: 5, Feedback: 'ok'
   };
   const context = {
     console,
     Date,
+    Math,
+    Number,
     withLock_: fn => fn(),
     installedSpreadsheet_: () => ({}),
     getSession_: () => session,
     sessionSummary_: () => summary,
+    v5Number_: value => value == null || value === '' ? null : Number(value),
+    safeText_: value => String(value == null ? '' : value),
     upsert_: (...args) => calls.push(['upsert', ...args]),
     markReportsDirty_: () => calls.push(['dirty']),
     Error,
@@ -165,12 +207,15 @@ test('closed finish retries preserve feedback and restore dirty markers', () => 
   };
   vm.createContext(context);
   vm.runInContext(finishSource, context);
-  const result = vm.runInContext('finishSessionV51({sessionId:"s1",effort:1,energy:1,satisfaction:1,note:"neu"})', context);
+  const result = vm.runInContext('finishSessionV51({sessionId:"s1",effort:"4",energy:"3",satisfaction:"5",note:"ok"})', context);
   assert.equal(result, summary);
   const feedback = calls.find(call => call[0] === 'upsert')[5];
   assert.equal(feedback.Bewertung, 'ok');
   assert.equal(feedback.Session_RIR, 4);
   assert.equal(calls.filter(call => call[0] === 'dirty').length, 1);
+  const callCount = calls.length;
+  assert.throws(() => vm.runInContext('finishSessionV51({sessionId:"s1",effort:"1",energy:"1",satisfaction:"1",note:"neu"})', context), /FINISH_CONFLICT/);
+  assert.equal(calls.length, callCount);
   context.getSession_ = () => ({ Session_ID: 's2', Status: 'GEPLANT' });
-  assert.throws(() => vm.runInContext('finishSessionV51({sessionId:"s2"})', context), /bereits abgeschlossen/);
+  assert.throws(() => vm.runInContext('finishSessionV51({sessionId:"s2",effort:"4",energy:"3",satisfaction:"5",note:"ok"})', context), /bereits abgeschlossen/);
 });

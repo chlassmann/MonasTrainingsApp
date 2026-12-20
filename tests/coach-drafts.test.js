@@ -7,6 +7,8 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'Code-download', 'COACH.html'), 'utf8');
 const draftSource = html.slice(html.indexOf('const LS_COACH_DRAFT_V9'), html.indexOf('/* V8.4:')) + '\nlet editingRevisionV722=null,editingContextV9=null;';
 const goalSource = html.slice(html.indexOf('function readCoachGoalDraftV9_'), html.indexOf('function coachShowVideosV76'));
+const saveSource = html.slice(html.indexOf('function saveExercise(){'), html.indexOf('function copyWeek(){'));
+const loadSource = html.slice(html.indexOf('function load(){'), html.indexOf('function loadPlan(){'));
 
 function element() {
   return {
@@ -23,6 +25,8 @@ function element() {
       }
     },
     addEventListener() {},
+    replaceChildren() { this.options = []; },
+    appendChild(option) { this.options.push(option); },
     scrollIntoView() {}
   };
 }
@@ -106,4 +110,57 @@ test('goal draft is restored and cleared only for the matching payload', () => {
   assert.equal(context.data.has('coach.goals.draft.v9'), true);
   vm.runInContext('clearCoachGoalDraftV9_({week:3,calories:"2200",protein:"120",carbs:"220",fat:"80"})', context);
   assert.equal(context.data.has('coach.goals.draft.v9'), false);
+});
+
+function prepareEditor(context) {
+  vm.runInContext('editing="p1";editingRevisionV722="r1";editingContextV9={plan:"MAIN",week:1,unit:"A"}', context);
+  for (const [id, value] of Object.entries({
+    exName: 'Alt', exMuscle: '', exSets: '3', exReps: '8', exWeight: '', exRir: '',
+    exPosition: '1', exTechnique: '', exNote: '', exActive: 'true', week: '1', unit: 'A'
+  })) context.$(id).value = value;
+  context.$('editor').classList.remove('hidden');
+  context.notices = [];
+  context.notice = message => context.notices.push(message);
+  context.cancelEdit = () => { context.cancelled = true; };
+  context.load = () => { context.loaded = true; };
+  context.api = (name, args, callback) => { context.callback = callback; context.sentArgs = args; };
+}
+
+test('coach success preserves newer editor input and its draft', () => {
+  const context = makeContext();
+  vm.runInContext(draftSource + saveSource, context);
+  prepareEditor(context);
+  vm.runInContext('saveExercise()', context);
+  context.$('exName').value = 'Neuere Eingabe';
+  vm.runInContext('captureCoachDraftV9_()', context);
+  vm.runInContext('callback()', context);
+  assert.notEqual(context.cancelled, true);
+  assert.notEqual(context.loaded, true);
+  assert.equal(context.$('editor').classList.contains('hidden'), false);
+  assert.equal(JSON.parse(context.data.get('coach.draft.v9')).fields.exName, 'Neuere Eingabe');
+  assert.ok(context.notices.some(message => message.includes('Neuere Eingaben bleiben')));
+});
+
+test('coach success closes an unchanged editor snapshot', () => {
+  const context = makeContext();
+  vm.runInContext(draftSource + saveSource, context);
+  prepareEditor(context);
+  vm.runInContext('saveExercise()', context);
+  vm.runInContext('callback()', context);
+  assert.equal(context.cancelled, true);
+  assert.equal(context.loaded, true);
+  assert.equal(context.data.has('coach.draft.v9'), false);
+});
+
+test('coach load uses the selected plan', () => {
+  const context = makeContext();
+  context.Option = function(text, value) { return { text, value }; };
+  context.api = (name, args, callback) => callback([{ planId: 'MAIN', label: 'Hauptplan' }, { planId: 'PLAN2', label: 'Plan 2' }]);
+  context.loadPlan = () => { context.loadedPlan = context.plan; };
+  context.$('plan').value = 'PLAN2';
+  vm.runInContext(loadSource, context);
+  vm.runInContext('load()', context);
+  assert.equal(context.plan, 'PLAN2');
+  assert.equal(context.$('plan').value, 'PLAN2');
+  assert.equal(context.loadedPlan, 'PLAN2');
 });
